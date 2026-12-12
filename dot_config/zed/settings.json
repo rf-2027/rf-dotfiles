@@ -342,10 +342,11 @@
   // Tema de colores del editor.
   // mode: "dark" | "light" | "system" (sigue al tema del SO).
   // Las extensiones se instalan desde: Extensions → buscar por nombre.
+  // Blade Runner (https://github.com/alibi85/blade-runner-zed)
   "theme": {
     "mode": "dark",
     "light": "Tokyo Night Light",
-    "dark": "Tokyo Night Moon",
+    "dark": "Blade Runner", // Anterior: "Tokyo Night Moon"
   },
 
   // Tema de iconos de archivos en el árbol del proyecto.
@@ -371,6 +372,8 @@
     "font_family": "Maple Mono NF",
     "env": {
       "EDITOR": "zed --wait",
+      "BAT_THEME": "Blade Runner",
+      "RF_TERM_THEME": "dark",
     },
   },
 
