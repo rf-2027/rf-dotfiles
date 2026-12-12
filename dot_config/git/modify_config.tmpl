@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Garantiza la activación de delta + tema Blade Runner en ~/.config/git/config
+# preservando intactas todas las demás secciones ([user], [gpg], [credential],
+# [include] locales, etc.). Si ya coincide, devuelve stdin sin cambiar un byte.
+set -euo pipefail
+
+BR_INCLUDE="{{ .chezmoi.homeDir }}/.config/git/blade-runner.gitconfig"
+
+tmp_in="$(mktemp)"
+tmp_out="$(mktemp)"
+trap 'rm -f "$tmp_in" "$tmp_out"' EXIT
+
+cat > "$tmp_in"
+cp "$tmp_in" "$tmp_out"
+
+changed=0
+
+has_include=0
+if [[ -s "$tmp_out" ]]; then
+  while IFS= read -r val; do
+    if [[ "$val" == "$BR_INCLUDE" ]]; then
+      has_include=1
+      break
+    fi
+  done < <(git config --file "$tmp_out" --get-all include.path 2>/dev/null || true)
+fi
+
+if [[ "$has_include" -eq 0 ]]; then
+  git config --file "$tmp_out" --add include.path "$BR_INCLUDE"
+  changed=1
+fi
+
+ensure_value() {
+  local key="$1" want="$2" current=""
+  current="$(git config --file "$tmp_out" --get "$key" 2>/dev/null || true)"
+  if [[ "$current" != "$want" ]]; then
+    git config --file "$tmp_out" "$key" "$want"
+    changed=1
+  fi
+}
+
+ensure_if_missing() {
+  local key="$1" want="$2" current=""
+  current="$(git config --file "$tmp_out" --get "$key" 2>/dev/null || true)"
+  if [[ -z "$current" ]]; then
+    git config --file "$tmp_out" "$key" "$want"
+    changed=1
+  fi
+}
+
+ensure_if_missing core.pager "delta"
+ensure_if_missing interactive.diffFilter "delta --color-only --highlight-removed"
+ensure_value delta.features "blade-runner"
+ensure_value delta.side-by-side "true"
+ensure_value delta.navigate "true"
+ensure_value delta.hyperlinks "true"
+ensure_value delta.keep-plus-minus-markers "true"
+ensure_value delta.syntax-theme "ansi"
+
+if [[ "$changed" -eq 0 ]]; then
+  cat "$tmp_in"
+else
+  cat "$tmp_out"
+fi

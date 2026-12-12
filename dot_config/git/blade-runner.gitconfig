@@ -1,0 +1,39 @@
+# Blade Runner for delta (git-delta)
+# Generated from lua/blade-runner/palette.lua by scripts/extras/cli.lua — do not edit by hand.
+# Include in ~/.gitconfig via:
+#   [include]
+#       path = /path/to/extras/delta/blade-runner.gitconfig
+#   [delta]
+#       features = blade-runner
+
+[delta "blade-runner"]
+    dark = true
+    plus-style = "syntax #16313A"
+    plus-non-emph-style = "syntax #16313A"
+    plus-emph-style = "syntax #174046"
+    plus-empty-line-marker-style = "normal #16313A"
+    minus-style = "syntax #34172E"
+    minus-non-emph-style = "syntax #34172E"
+    minus-emph-style = "syntax #4B1532"
+    minus-empty-line-marker-style = "normal #34172E"
+    zero-style = syntax
+    whitespace-error-style = "#FF0040 reverse"
+    commit-style = "#FFD088 bold"
+    commit-decoration-style = "#303840 box"
+    file-style = "#72E7CC bold"
+    file-decoration-style = "#303840 ul"
+    hunk-header-style = "file line-number syntax #1A2233"
+    hunk-header-file-style = "#AEE6FC bold"
+    hunk-header-line-number-style = "#F0B040 bold"
+    hunk-header-decoration-style = "#303840 box"
+    line-numbers = true
+    line-numbers-left-style = "#404850"
+    line-numbers-right-style = "#404850"
+    line-numbers-zero-style = "#606870"
+    line-numbers-plus-style = "#20C8B0"
+    line-numbers-minus-style = "#EE0850"
+    blame-palette = "#141A28 #1A2233 #1B2335 #242C38 #303840"
+    merge-conflict-ours-diff-header-style = "#72E7CC bold #16313A"
+    merge-conflict-ours-diff-header-decoration-style = "#20C8B0 box"
+    merge-conflict-theirs-diff-header-style = "#FF83A8 bold #34172E"
+    merge-conflict-theirs-diff-header-decoration-style = "#EE0850 box"
