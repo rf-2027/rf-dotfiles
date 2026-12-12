@@ -1,3 +1,5 @@
 --pager="less -FR"
 --style="plain"
---theme="base16"
+# Blade Runner (https://github.com/alibi85/blade-runner.nvim)
+--theme="Blade Runner"
+# Anterior: --theme="base16"

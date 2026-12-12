@@ -72,6 +72,6 @@ end
 function term-dark --description "Forzar polaridad oscura (RF_TERM_THEME=dark) en esta sesión"
     set -gx RF_TERM_THEME dark
     set -gx COLORFGBG "15;0"
-    set -gx BAT_THEME ansi
+    set -gx BAT_THEME "Blade Runner"
     set -gx GLAMOUR_STYLE dark
 end

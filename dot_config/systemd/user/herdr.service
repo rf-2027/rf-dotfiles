@@ -10,7 +10,7 @@ RestartSec=2
 Environment=RF_TERM_THEME=dark
 Environment=COLORFGBG=15;0
 Environment=GLAMOUR_STYLE=dark
-Environment=BAT_THEME=ansi
+Environment="BAT_THEME=Blade Runner"
 
 [Install]
 WantedBy=niri.service

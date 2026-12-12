@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Reconstruye la caché binaria de temas de bat cuando cambia un .tmTheme gestionado.
+# Blade Runner.tmTheme hash: {{ include "dot_config/bat/themes/Blade Runner.tmTheme" | sha256sum }}
+set -euo pipefail
+
+if ! command -v bat >/dev/null 2>&1; then
+  echo "==> [chezmoi] Omitiendo bat cache --build (bat no disponible)."
+  exit 0
+fi
+
+echo "==> [chezmoi] Reconstruyendo caché de temas de bat para {{ .chezmoi.username }}..."
+bat cache --build >/dev/null

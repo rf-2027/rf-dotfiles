@@ -43,9 +43,9 @@ alias pn="pnpm"
 _set_term_theme() {
   export RF_TERM_THEME="$1"
   export COLORFGBG="$2"
-  export BAT_THEME="ansi"
+  export BAT_THEME="$3"
   export GLAMOUR_STYLE="$1"
 }
 
-term-light() { _set_term_theme "light" "0;15"; }
-term-dark() { _set_term_theme "dark" "15;0"; }
+term-light() { _set_term_theme "light" "0;15" "ansi"; }
+term-dark() { _set_term_theme "dark" "15;0" "Blade Runner"; }
