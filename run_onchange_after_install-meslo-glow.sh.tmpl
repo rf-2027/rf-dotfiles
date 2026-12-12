@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+# Instala/actualiza la familia de fuentes Meslo Glow desde su último release en
+# GitHub hacia ~/.fonts/MesloGlow (Linux) o ~/Library/Fonts/MesloGlow (macOS).
+# Idempotente: en ejecuciones repetidas (incluyendo `make apply`) consulta solo
+# las cabeceras HEAD para evitar re-descargar el archivo (~25 MB) si el release
+# no cambió. Con RF_APPLY_FULL=1 un fallo real al instalar termina con exit != 0.
+set -euo pipefail
+
+URL="${MESLO_GLOW_URL:-https://github.com/alibi85/meslo-glow/releases/latest/download/MesloGlow.zip}"
+{{- if eq .chezmoi.os "darwin" }}
+FONT_DIR="${MESLO_GLOW_FONT_DIR:-{{ .chezmoi.homeDir }}/Library/Fonts/MesloGlow}"
+{{- else }}
+FONT_DIR="${MESLO_GLOW_FONT_DIR:-{{ .chezmoi.homeDir }}/.fonts/MesloGlow}"
+{{- end }}
+FORCE="${MESLO_GLOW_FORCE:-0}"
+MARKER="$FONT_DIR/.release-id"
+
+echo "==> [chezmoi] Verificando fuente Meslo Glow para {{ .chezmoi.username }}..."
+
+fail_or_warn() {
+  if [[ "${RF_APPLY_FULL:-0}" == 1 ]]; then
+    echo "==> [chezmoi] ERROR: apply completo (make apply*): $1 (código $2)." >&2
+    exit 1
+  fi
+  echo "==> [chezmoi] Aviso: $1 (código $2); omitiendo para no bloquear chezmoi."
+  exit 0
+}
+
+has_installed_fonts() {
+  local first_font=""
+  [[ -d "$FONT_DIR" ]] || return 1
+  first_font="$(find "$FONT_DIR" -maxdepth 1 -type f \( -iname '*.ttf' -o -iname '*.otf' \) -print -quit)"
+  [[ -n "$first_font" ]]
+}
+
+# Resuelve un identificador ligero de versión haciendo HEAD (sin seguir redirecciones).
+# En GitHub `/releases/latest/download/...` el primer 302 incluye la versión en `Location:`.
+resolve_remote_release_id() {
+  local headers location etag last_mod
+  headers="$(curl -fsSI --max-time 15 "$URL" 2>/dev/null)" || return $?
+
+  location="$(printf '%s\n' "$headers" | awk 'BEGIN{IGNORECASE=1} /^location:[[:space:]]*/ {sub(/^location:[[:space:]]*/, ""); sub(/\r$/, ""); v=$0} END{print v}')"
+  if [[ -n "$location" ]]; then
+    printf '%s\n' "$location"
+    return 0
+  fi
+
+  etag="$(printf '%s\n' "$headers" | awk 'BEGIN{IGNORECASE=1} /^etag:[[:space:]]*/ {sub(/^etag:[[:space:]]*/, ""); sub(/\r$/, ""); v=$0} END{print v}')"
+  if [[ -n "$etag" ]]; then
+    printf 'etag:%s\n' "$etag"
+    return 0
+  fi
+
+  last_mod="$(printf '%s\n' "$headers" | awk 'BEGIN{IGNORECASE=1} /^last-modified:[[:space:]]*/ {sub(/^last-modified:[[:space:]]*/, ""); sub(/\r$/, ""); v=$0} END{print v}')"
+  if [[ -n "$last_mod" ]]; then
+    printf 'last-modified:%s\n' "$last_mod"
+    return 0
+  fi
+
+  printf '%s\n' "$URL"
+}
+
+installed=0
+if has_installed_fonts; then
+  installed=1
+fi
+
+local_id=""
+if [[ -f "$MARKER" ]]; then
+  local_id="$(<"$MARKER")"
+fi
+
+if ! command -v curl >/dev/null 2>&1; then
+  if [[ "$installed" -eq 1 ]]; then
+    echo "==> [chezmoi] Meslo Glow ya instalada en $FONT_DIR (curl no disponible para buscar actualizaciones)."
+    exit 0
+  fi
+  fail_or_warn "curl no disponible para descargar Meslo Glow" 127
+fi
+
+if ! command -v unzip >/dev/null 2>&1; then
+  if [[ "$installed" -eq 1 ]]; then
+    echo "==> [chezmoi] Meslo Glow ya instalada en $FONT_DIR (unzip no disponible para buscar actualizaciones)."
+    exit 0
+  fi
+  fail_or_warn "unzip no disponible para extraer Meslo Glow" 127
+fi
+
+remote_id=""
+head_status=0
+remote_id="$(resolve_remote_release_id)" || head_status=$?
+
+if [[ "$FORCE" != 1 && "$installed" -eq 1 ]]; then
+  if [[ "$head_status" -eq 0 && -n "$remote_id" && "$remote_id" == "$local_id" ]]; then
+    echo "==> [chezmoi] Meslo Glow ya está actualizada en $FONT_DIR."
+    exit 0
+  fi
+  if [[ "$head_status" -ne 0 ]]; then
+    echo "==> [chezmoi] Aviso: no se pudo comprobar si hay versión nueva de Meslo Glow (código $head_status); se conserva la instalada en $FONT_DIR."
+    exit 0
+  fi
+fi
+
+tmp_dir="$(mktemp -d)"
+stage_dir=""
+backup_dir=""
+cleanup() {
+  rm -rf "$tmp_dir"
+  if [[ -n "$stage_dir" ]]; then
+    rm -rf "$stage_dir"
+  fi
+  if [[ -n "$backup_dir" ]]; then
+    rm -rf "$backup_dir"
+  fi
+}
+trap cleanup EXIT
+
+echo "==> [chezmoi] Descargando Meslo Glow desde $URL..."
+dl_status=0
+curl -fsSL "$URL" -o "$tmp_dir/MesloGlow.zip" || dl_status=$?
+if [[ "$dl_status" -ne 0 ]]; then
+  if [[ "$installed" -eq 1 ]]; then
+    echo "==> [chezmoi] Aviso: falló la descarga de actualización de Meslo Glow (código $dl_status); se conserva la versión instalada."
+    exit 0
+  fi
+  fail_or_warn "falló la descarga de Meslo Glow desde $URL" "$dl_status"
+fi
+
+mkdir -p "$tmp_dir/extract"
+unzip_status=0
+unzip -qo "$tmp_dir/MesloGlow.zip" -d "$tmp_dir/extract" || unzip_status=$?
+if [[ "$unzip_status" -ne 0 ]]; then
+  fail_or_warn "falló la extracción de MesloGlow.zip" "$unzip_status"
+fi
+
+font_files=()
+while IFS= read -r -d '' font_file; do
+  font_files+=("$font_file")
+done < <(find "$tmp_dir/extract" -type f \( -iname '*.ttf' -o -iname '*.otf' \) -print0)
+if [[ "${#font_files[@]}" -eq 0 ]]; then
+  fail_or_warn "el archivo MesloGlow.zip no contiene fuentes (.ttf/.otf)" 1
+fi
+
+parent_dir="$(dirname "$FONT_DIR")"
+mkdir -p "$parent_dir"
+stage_dir="$(mktemp -d "$parent_dir/.MesloGlow.stage.XXXXXX")"
+chmod 755 "$stage_dir"
+
+for font_file in "${font_files[@]}"; do
+  install -m 644 "$font_file" "$stage_dir/$(basename "$font_file")"
+done
+
+while IFS= read -r -d '' meta_file; do
+  install -m 644 "$meta_file" "$stage_dir/$(basename "$meta_file")"
+done < <(find "$tmp_dir/extract" -type f \( -iname 'LICENSE*' -o -iname 'NOTICE*' -o -iname 'OFL*' \) -print0)
+
+printf '%s\n' "${remote_id:-$URL}" > "$stage_dir/.release-id"
+chmod 644 "$stage_dir/.release-id"
+
+if [[ -e "$FONT_DIR" ]]; then
+  backup_dir="$(mktemp -d "$parent_dir/.MesloGlow.old.XXXXXX")"
+  rmdir "$backup_dir"
+  mv "$FONT_DIR" "$backup_dir"
+fi
+
+if ! mv "$stage_dir" "$FONT_DIR"; then
+  if [[ -n "$backup_dir" && -e "$backup_dir" ]]; then
+    mv "$backup_dir" "$FONT_DIR" || true
+    backup_dir=""
+  fi
+  fail_or_warn "no se pudo instalar Meslo Glow en $FONT_DIR" 1
+fi
+stage_dir=""
+
+if command -v fc-cache >/dev/null 2>&1; then
+  fc-cache -f "$FONT_DIR" >/dev/null 2>&1 || true
+fi
+
+echo "==> [chezmoi] Meslo Glow instalada (${#font_files[@]} archivos) en $FONT_DIR."
