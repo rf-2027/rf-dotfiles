@@ -1,0 +1,110 @@
+[apply]
+    whitespace = fix
+
+[color]
+    ui = true
+
+[commit]
+    verbose = true
+	gpgsign = true
+
+[core]
+    editor = nvim
+    pager = delta
+    excludesFile = $HOME/.config/git/gitignore.global
+    attributesFile = $HOME/.config/git/gitattributes.global
+    ignorecase = false
+    whitespace = fix,-indent-with-non-tab,trailing-space,cr-at-eol
+
+[credential]
+    helper = cache --timeout 3600
+
+[credential "https://github.com"]
+    helper =
+    helper = !gh auth git-credential
+
+[credential "https://gist.github.com"]
+    helper =
+    helper = !gh auth git-credential
+
+[diff]
+    colorMoved = default
+    algorithm = histogram
+    mnemonicPrefix = true
+
+[fetch]
+    prune = true
+    output = compact
+
+[help]
+    autocorrect = 1
+
+[init]
+	defaultBranch = master
+
+[interactive]
+    diffFilter = delta --color-only --highlight-removed
+
+[log]
+    decorate = short
+
+[merge]
+    conflictstyle = diff3
+    log = true
+    stat = true
+
+[protocol]
+    version = 2
+
+[pull]
+    rebase = true
+    ff = only
+
+[push]
+    autoSetupRemote = true
+    default = current
+
+[rebase]
+    autoStash = true
+    updateRefs = true
+    autoSquash = true
+
+[include]
+    path = $HOME/.config/git/delta.gitconfig
+    path = $HOME/.config/git/gitconfig_aliases
+
+[delta]
+    features = mantis-shrimp
+
+[rerere]
+    enabled = true
+    autoupdate = true
+
+[column]
+    ui = auto
+
+[branch]
+    sort = -committerdate
+
+[tag]
+    sort = -version:refname
+	gpgsign = true
+
+[filter "lfs"]
+    clean = git-lfs clean -- %f
+    process = git-lfs filter-process
+    required = true
+    smudge = git-lfs smudge -- %f
+
+[safe]
+    directory = *
+
+# Local configuration is intentionally loaded last.
+[include]
+    path = $HOME/.config/git/gitconfig.local
+[user]
+	name = Roberto Flores
+	email = 25asab015@ujmd.edu.sv
+	signingkey = $HOME/.ssh/id_ed25519.pub
+[gpg]
+	format = ssh
