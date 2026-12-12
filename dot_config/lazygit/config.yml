@@ -28,12 +28,34 @@ gui:
   timeFormat: "02 Jan 06 15:04 MST"
   commitLength:
     show: true
+  # Blade Runner (https://github.com/alibi85/blade-runner.nvim)
   theme:
     activeBorderColor:
-      - "magenta"
-      - "bold"
+      - "#20C8B0"
+      - bold
     inactiveBorderColor:
-      - "black"
+      - "#303840"
+    searchingActiveBorderColor:
+      - "#F0B040"
+      - bold
+    optionsTextColor:
+      - "#72E7CC"
+    selectedLineBgColor:
+      - "#16335B"
+    inactiveViewSelectedLineBgColor:
+      - "#1B2335"
+    cherryPickedCommitBgColor:
+      - "#1858A8"
+    cherryPickedCommitFgColor:
+      - "#FFFFFF"
+    markedBaseCommitBgColor:
+      - "#F0B040"
+    markedBaseCommitFgColor:
+      - "#141A28"
+    unstagedChangesColor:
+      - "#FF5266"
+    defaultFgColor:
+      - "#E8EEF5"
     branchColorPatterns:
       ^main(/|$): green
       ^master(/|$): green
