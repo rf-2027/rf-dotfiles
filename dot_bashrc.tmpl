@@ -360,6 +360,12 @@ alias boveda-off="cerrar-boveda"
 {{- end }}
 {{- end }}
 
+# fzf + tema Blade Runner (https://github.com/alibi85/blade-runner.nvim)
+if command -v fzf >/dev/null 2>&1; then
+    export FZF_DEFAULT_OPTS="${FZF_DEFAULT_OPTS:---reverse --height 40% --border=rounded --highlight-line}"
+    [ -f "$HOME/.config/fzf/blade-runner.sh" ] && . "$HOME/.config/fzf/blade-runner.sh"
+fi
+
 # Prompt Starship (config: ~/.config/starship.toml)
 command -v starship >/dev/null && eval "$(starship init bash)"
 
