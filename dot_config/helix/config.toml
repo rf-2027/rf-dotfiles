@@ -1,4 +1,6 @@
-theme = "catppuccin_mocha"
+# Blade Runner (https://github.com/alibi85/blade-runner.nvim)
+theme = "blade-runner"
+# Anterior: theme = "catppuccin_mocha"
 
 [editor]
 auto-pairs = true
@@ -10,6 +12,7 @@ completion-trigger-len = 1
 cursorline = true
 gutters = ["diagnostics", "line-numbers", "spacer", "diff"]
 line-number = "relative"
+popup-border = "all"
 soft-wrap.enable = true
 trim-final-newlines = true
 trim-trailing-whitespace = true
