@@ -1,7 +1,24 @@
 # Theme & Appearance
-theme = "Solarized Dark - Patched"
-background-opacity = 0.8
-background-blur-radius = 20
+# Blade Runner (https://github.com/alibi85/blade-runner.nvim)
+theme = blade-runner
+# Requerido por el shader de bloom (detecta #141A28 opaco):
+background-opacity = 1
+# Anterior por defecto (Solarized Dark + transparencia/blur):
+# theme = "Solarized Dark - Patched"
+# background-opacity = 0.8
+# background-blur-radius = 20
+
+# Optional: enable neon syntax bloom (macOS & Linux)
+# Remove or comment out these lines to return to the crisp palette
+custom-shader = shaders/blade-runner-bloom-h.glsl
+custom-shader = shaders/blade-runner-bloom-v.glsl
+custom-shader-animation = false
+{{- if eq .chezmoi.os "darwin" }}
+
+# macOS only (window-colorspace = display-p3 is required for bloom activation):
+font-thicken = true
+window-colorspace = display-p3
+{{- end }}
 
 # Polaridad fija Dark (contrato RF_TERM_THEME)
 env = RF_TERM_THEME=dark
@@ -25,6 +42,7 @@ font-feature = cv04
 # font-feature = -calt
 
 # Otras familias (descomenta una y comenta la activa para probar):
+# font-family = "Meslo Glow"
 # font-family = "Maple Mono NF"
 # font-family = "CaskaydiaCove Nerd Font Mono"
 # font-family = "BlexMono Nerd Font"
@@ -55,7 +73,8 @@ font-feature = cv04
 # font-family-bold = "Operator-caskabold"
 # font-family-italic = "Operator-caskabold"
 # font-family-bold-italic = "Operator-caskabold"
-font-size = 11
+font-size = 12
+# Anterior: font-size = 11
 # Neovide: hinting = "full", edging = "antialias". Ghostty no tiene esas claves.
 
 # Cursor
