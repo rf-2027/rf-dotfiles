@@ -1,0 +1,95 @@
+# Blade Runner for btop
+# Generated from lua/blade-runner/palette.lua by scripts/extras/cli.lua — do not edit by hand.
+# Copy to ~/.config/btop/themes/blade-runner.theme and select it in btop options.
+
+# Main background, empty for terminal default, need to be empty if you want transparent background
+theme[main_bg]="#141A28"
+
+# Main text color
+theme[main_fg]="#E8EEF5"
+
+# Title color for boxes
+theme[title]="#72E7CC"
+
+# Highlight color for keyboard shortcuts
+theme[hi_fg]="#FF2870"
+
+# Background color of selected item in processes box
+theme[selected_bg]="#16335B"
+
+# Foreground color of selected item in processes box
+theme[selected_fg]="#FFFFFF"
+
+# Color of inactive/disabled text
+theme[inactive_fg]="#606870"
+
+# Color of text appearing on top of graphs, i.e uptime and current network graph scaling
+theme[graph_text]="#8090A0"
+
+# Background color of the percentage meters
+theme[meter_bg]="#283242"
+
+# Misc colors for processes box including mini cpu graphs, details memory graph and details status text
+theme[proc_misc]="#AEE6FC"
+
+# CPU, Memory, Network, Proc box outline colors
+theme[cpu_box]="#20C8B0"
+theme[mem_box]="#55A2FF"
+theme[net_box]="#FF83A8"
+theme[proc_box]="#FFD088"
+
+# Box divider line and small boxes line color
+theme[div_line]="#303840"
+
+# Temperature graph colors
+theme[temp_start]="#72E7CC"
+theme[temp_mid]="#F0B040"
+theme[temp_end]="#FF0040"
+
+# CPU graph colors
+theme[cpu_start]="#20C8B0"
+theme[cpu_mid]="#F0B040"
+theme[cpu_end]="#FF2870"
+
+# Mem/Disk free meter
+theme[free_start]="#20C8B0"
+theme[free_mid]="#72E7CC"
+theme[free_end]="#AEE6FC"
+
+# Mem/Disk cached meter
+theme[cached_start]="#3878D0"
+theme[cached_mid]="#55A2FF"
+theme[cached_end]="#AEE6FC"
+
+# Mem/Disk available meter
+theme[available_start]="#F0B040"
+theme[available_mid]="#FFD088"
+theme[available_end]="#FCEEA8"
+
+# Mem/Disk used meter
+theme[used_start]="#FF876D"
+theme[used_mid]="#FF5266"
+theme[used_end]="#EE0850"
+
+# Download graph colors
+theme[download_start]="#3878D0"
+theme[download_mid]="#20C8B0"
+theme[download_end]="#72E7CC"
+
+# Upload graph colors
+theme[upload_start]="#FF83A8"
+theme[upload_mid]="#FF2870"
+theme[upload_end]="#EE0850"
+
+# Process box color gradient for threads, mem and cpu usage
+theme[process_start]="#72E7CC"
+theme[process_mid]="#F0B040"
+theme[process_end]="#FF5266"
+
+# Process follow & pause indicators
+theme[proc_pause_bg]="#4B1532"
+theme[proc_follow_bg]="#1858A8"
+theme[proc_banner_bg]="#1A2233"
+theme[proc_banner_fg]="#72E7CC"
+theme[followed_bg]="#16335B"
+theme[followed_fg]="#FFFFFF"

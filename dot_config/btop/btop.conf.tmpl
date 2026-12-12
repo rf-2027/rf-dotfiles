@@ -1,3 +1,1 @@
-{{- if hasPrefix "niri" .chezmoi.username -}}
-{{ include ".upstream/btop/btop.conf" }}
-{{- end -}}
+{{- include ".upstream/btop/btop.conf" | replace "color_theme = \"matugen.theme\"" "color_theme = \"blade-runner.theme\"" -}}
