@@ -24,6 +24,7 @@ else if command -q nvim
 end
 
 # 2. Rutas locales prioritarias (incluye shims de mise por si fish arranca directo desde la terminal sin bash)
+# El prefix de npm vive en conf.d/npm-prefix.fish (también en niri-haku, sin rf-common.fish).
 fish_add_path -g $HOME/.local/bin $GOPATH/bin $HOME/.cargo/bin node_modules/.bin
 if test -d $HOME/.local/share/mise/shims
     fish_add_path -ga $HOME/.local/share/mise/shims

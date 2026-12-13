@@ -124,7 +124,14 @@ t3code-telemetry.sh
 .config/elio/**
 .config/fastfetch/**
 .config/fcitx5/**
+{{- if eq .chezmoi.username "niri-haku" }}
+.config/fish/*
+!.config/fish/conf.d/
+.config/fish/conf.d/*
+!.config/fish/conf.d/npm-prefix.fish
+{{- else }}
 .config/fish/**
+{{- end }}
 .config/foot/**
 .config/fum/**
 .config/fzf/**

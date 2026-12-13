@@ -20,6 +20,11 @@ export ANDROID_HOME="/opt/android-sdk"
 export ANDROID_USER_HOME="$HOME/.android"
 export ANDROID_PROJECTS_DIR="/z/android-projects"
 export PATH="$PATH:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$HOME/.local/bin"
+# npm -g: el npm de Arch usa prefix /usr y mkdir en /usr/lib/node_modules falla con EACCES.
+# Mismo destino que ~/.npmrc, fish y zsh. Vale también en bash no interactivo.
+export NPM_CONFIG_PREFIX="$HOME/.npm-global"
+mkdir -p "$NPM_CONFIG_PREFIX/bin"
+export PATH="$NPM_CONFIG_PREFIX/bin:$PATH"
 # --- FIN ANDROID & JAVA ENVIRONMENT ---
 
 [[ $- != *i* ]] && return

@@ -1,0 +1,6 @@
+{{- if and (hasPrefix "niri" .chezmoi.username) (ne .chezmoi.username "niri-upstream") -}}
+# npm -g: el npm de Arch usa prefix /usr. niri-haku no recibe rf-common.fish.
+set -gx NPM_CONFIG_PREFIX $HOME/.npm-global
+mkdir -p $NPM_CONFIG_PREFIX/bin
+fish_add_path -g $NPM_CONFIG_PREFIX/bin
+{{ end -}}
