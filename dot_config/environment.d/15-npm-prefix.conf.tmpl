@@ -1,0 +1,3 @@
+{{- if and (hasPrefix "niri" .chezmoi.username) (ne .chezmoi.username "niri-upstream") -}}
+NPM_CONFIG_PREFIX=%h/.npm-global
+{{ end -}}

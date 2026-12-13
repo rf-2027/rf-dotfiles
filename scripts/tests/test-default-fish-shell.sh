@@ -206,6 +206,7 @@ print(
     f" PROBE_ANDROID={os.environ.get('ANDROID_HOME', 'UNSET')}"
     f" PROBE_MARKER={os.environ.get('RF_LOGIN_MARKER', 'UNSET')}"
     f" PROBE_T3={os.environ.get('T3CODE_TELEMETRY_ENABLED', 'UNSET')}"
+    f" PROBE_NPM={os.environ.get('NPM_CONFIG_PREFIX', 'UNSET')}"
 )
 PY
 PROBE_CMD="$PYTHON_BIN $PROBE_PY"
@@ -224,6 +225,10 @@ check_not_contains "kitty theme.conf.tmpl sin rutas /home/ hardcodeadas" "/home/
 check_not_contains "dot_bashrc.tmpl sin rutas /home/ hardcodeadas" "/home/" "$(cat "$BASHRC_TMPL")"
 # shellcheck disable=SC2016
 check_contains "rf-common.fish incluye shims de mise" '$HOME/.local/share/mise/shims' "$(cat "$RF_COMMON_FISH")"
+check_contains "npm-prefix.fish exporta NPM_CONFIG_PREFIX" 'set -gx NPM_CONFIG_PREFIX $HOME/.npm-global' "$(cat "$REPO_ROOT/dot_config/fish/conf.d/npm-prefix.fish.tmpl")"
+check_contains "bashrc exporta NPM_CONFIG_PREFIX" 'export NPM_CONFIG_PREFIX="$HOME/.npm-global"' "$(cat "$BASHRC_TMPL")"
+check_contains "npmrc fija prefix en el home" 'prefix={{ .chezmoi.homeDir }}/.npm-global' "$(cat "$REPO_ROOT/dot_npmrc.tmpl")"
+check_not_contains "npmrc sin rutas /home/ hardcodeadas" "/home/" "$(cat "$REPO_ROOT/dot_npmrc.tmpl")"
 check_cmd "rf-common.fish sintaxis válida en fish" fish -n "$RF_COMMON_FISH"
 
 # --- 2. Renderizado para familias niri* y nyxuri* ----------------------------
@@ -319,6 +324,7 @@ for u in niri-test niri-upstream nyxuri-test nyxuri-futuro; do
   check_contains "PTY ($u): fish hereda ANDROID_HOME desde ~/.bashrc" "PROBE_ANDROID=/opt/android-sdk" "$pty_out"
   check_contains "PTY ($u): fish hereda entorno de login (RF_LOGIN_MARKER)" "PROBE_MARKER=from-login-env" "$pty_out"
   check_contains "PTY ($u): fish hereda T3CODE_TELEMETRY_ENABLED=false" "PROBE_T3=false" "$pty_out"
+  check_contains "PTY ($u): fish hereda NPM_CONFIG_PREFIX" "PROBE_NPM=$h/.npm-global" "$pty_out"
 done
 
 # 4b. Escapes en nyxuri-test (NO_FISH=1, bash desde fish, bash -c, sin fish en PATH)
@@ -333,6 +339,7 @@ check_contains "PTY escape bash-desde-fish (nyxuri-test): subshell permanece en 
 
 out_bash_c="$(env -i HOME="$NYX_HOME" USER="nyxuri-test" PATH="$PATH" bash -lc "$PROBE_CMD")"
 check_contains "Escape bash -lc no interactivo (nyxuri-test): permanece en bash" "PROBE_SHELL=bash" "$out_bash_c"
+check_contains "Escape bash -lc no interactivo (nyxuri-test): NPM_CONFIG_PREFIX" "PROBE_NPM=$NYX_HOME/.npm-global" "$out_bash_c"
 
 out_bash_ic="$(env -i HOME="$NYX_HOME" USER="nyxuri-test" PATH="$PATH" bash -ic "$PROBE_CMD" 2>/dev/null)"
 check_contains "Escape bash -ic (BASH_EXECUTION_STRING, nyxuri-test): permanece en bash" "PROBE_SHELL=bash" "$out_bash_ic"
@@ -360,6 +367,7 @@ out_omarchy="$(run_pty_session "$OMARCHY_HOME" "omarchy-test" "$PATH" "" "$PROBE
 check_contains "PTY (omarchy-test): bash -li permanece en bash" "PROBE_SHELL=bash" "$out_omarchy"
 check_contains "PTY (omarchy-test): carga ~/.bashrc vía ~/.bash_profile (ANDROID_HOME)" "PROBE_ANDROID=/opt/android-sdk" "$out_omarchy"
 check_contains "PTY (omarchy-test): carga ~/.bashrc vía ~/.bash_profile (T3CODE)" "PROBE_T3=false" "$out_omarchy"
+check_contains "PTY (omarchy-test): carga NPM_CONFIG_PREFIX desde ~/.bashrc" "PROBE_NPM=$OMARCHY_HOME/.npm-global" "$out_omarchy"
 
 printf '\n%d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

@@ -24,6 +24,7 @@ if [[ -r "{{ .chezmoi.homeDir }}/.config/git/shell_aliases" ]]; then
 fi
 
 # Editor, pager, Python & npm
+# npm -g: mismo prefix que ~/.npmrc (el npm de Arch usa /usr y falla con EACCES).
 export MANPAGER="nvim +Man!"
 export PYTHON_BASIC_REPL=1
 export NPM_CONFIG_PREFIX="{{ .chezmoi.homeDir }}/.npm-global"
