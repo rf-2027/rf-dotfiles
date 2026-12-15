@@ -141,6 +141,7 @@
       "python-evdev",
       "python-gobject",
       "python-mutagen",
+      "python-pillow",
       "python-pycryptodomex",
       "python-pyudev",
       "python-secretstorage",
