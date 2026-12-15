@@ -35,7 +35,6 @@ end
 
 # 3. Aliases (Craftzdog + estación)
 alias agy="$HOME/.local/bin/agy"
-alias cursor-agent="$HOME/.local/bin/cursor-agent"
 alias claude-yolo="claude --dangerously-skip-permissions"
 alias pn pnpm
 alias cz chezmoi

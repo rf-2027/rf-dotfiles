@@ -1,5 +1,5 @@
 [Unit]
-Description=Actualizar agy, cursor-agent, cursor, antigravity y grok-bot
+Description=Actualizar agy, cursor, antigravity y grok-bot
 After=network-online.target
 # El perfil clavis-upstream excluye .local/bin/**: sin el binario, la unidad
 # no debe fallar con EXEC.

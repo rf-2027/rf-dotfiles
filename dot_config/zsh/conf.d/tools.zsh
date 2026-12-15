@@ -34,7 +34,6 @@ fi
 
 # Workstation aliases
 alias agy="$HOME/.local/bin/agy"
-alias cursor-agent="$HOME/.local/bin/cursor-agent"
 alias claude-yolo="claude --dangerously-skip-permissions"
 alias cz="chezmoi"
 alias pn="pnpm"

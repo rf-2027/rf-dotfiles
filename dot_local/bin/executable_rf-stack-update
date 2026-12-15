@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Trae lo último del stack de agentes y lo notifica si algo cambió.
 #   agy            mise: antigravity-cli
-#   cursor-agent   mise
 #   opencode       mise; lo instala si falta
 #   cursor-bin, antigravity, grok-bot, monocode-git   pacman
 #   antigravity-ide                     pacman si está en un repo, si no AUR
@@ -273,7 +272,6 @@ upgrade_pkg() {
 }
 
 upgrade_mise antigravity-cli agy
-upgrade_mise cursor-agent cursor-agent
 ensure_mise opencode opencode
 
 if refresh_pacman; then
