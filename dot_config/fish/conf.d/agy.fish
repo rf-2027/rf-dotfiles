@@ -1,3 +1,2 @@
 fish_add_path -g ~/.local/bin
 alias agy="$HOME/.local/bin/agy"
-alias cursor-agent="$HOME/.local/bin/cursor-agent"
