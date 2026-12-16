@@ -102,18 +102,19 @@ RF_REPOS_SYNC_SYSTEMCTL="/nonexistent/systemctl" \
   bash "$WORK/hook.sh" >/dev/null
 
 check_hook_headless() {
-  local safe_dirs
+  local safe_dirs d
   safe_dirs="$(git config --file "$WORK/etc-gitconfig" --get-all safe.directory 2>/dev/null || true)"
+  for d in "/z" "/z/*" "/zt" "/zt/*" "/z-drive" "/z-drive/*" "/z-home-repos" "/z-home-repos/*"; do
+    grep -Fxq "$d" <<<"$safe_dirs" || return 1
+  done
   [[ ! -e "$SB_HOME/.local/bin/rf-repos-sync" ]] &&
-    grep -Fxq "/z-home-repos" <<<"$safe_dirs" &&
-    grep -Fxq "/z-home-repos/*" <<<"$safe_dirs" &&
     [[ -f "$SB_HOME/.config/systemd/user/rf-repos-sync.service" ]] &&
     grep -q 'ExecStart=/usr/bin/ravn-wt sync --github --from-systemd' "$SB_HOME/.config/systemd/user/rf-repos-sync.service" &&
     [[ -f "$SB_HOME/.config/systemd/user/rf-repos-sync.timer" ]] &&
     [[ -L "$SB_HOME/.config/systemd/user/timers.target.wants/rf-repos-sync.timer" ]] &&
     grep -q '^OnStartupSec=30s$' "$SB_HOME/.config/systemd/user/rf-repos-sync.timer"
 }
-check "hook headless instala unidades, safe.directory (/z-home-repos) y retira wrapper heredado" check_hook_headless
+check "hook headless instala unidades, safe.directory (/z,/zt,/z-drive,/z-home-repos) y retira wrapper" check_hook_headless
 
 : > "$WORK/systemctl.log"
 FAKE_SYSTEMCTL_LOG="$WORK/systemctl.log" \

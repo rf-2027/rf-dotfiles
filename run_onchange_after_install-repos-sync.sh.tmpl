@@ -22,10 +22,15 @@ echo "==> [chezmoi] Configurando sincronización de repositorios GitHub (ravn-wt
 # Retirar el wrapper heredado si existía de versiones previas
 rm -f "$TARGET_HOME/.local/bin/rf-repos-sync"
 
-# Garantizar safe.directory para /z-home-repos en /etc/gitconfig (multiusuario)
+# Garantizar safe.directory para los directorios compartidos en /etc/gitconfig (multiusuario)
 ensure_safe_directory_global() {
   local cfg="$ETC_GITCONFIG"
-  local -a needed=("/z-home-repos" "/z-home-repos/*")
+  local -a needed=(
+    "/z" "/z/*"
+    "/zt" "/zt/*"
+    "/z-drive" "/z-drive/*"
+    "/z-home-repos" "/z-home-repos/*"
+  )
   local -a missing=()
   local dir existing
 
@@ -52,10 +57,10 @@ ensure_safe_directory_global() {
   fi
 
   if [[ "${RF_APPLY_FULL:-0}" == "1" ]]; then
-    echo "==> [chezmoi] ERROR: sin sudo para agregar safe.directory (/z-home-repos) en $cfg" >&2
+    echo "==> [chezmoi] ERROR: sin sudo para agregar safe.directory (directorios compartidos) en $cfg" >&2
     return 1
   fi
-  echo "==> [chezmoi] Aviso: sin sudo para agregar safe.directory (/z-home-repos) en $cfg; omitido."
+  echo "==> [chezmoi] Aviso: sin sudo para agregar safe.directory (directorios compartidos) en $cfg; omitido."
   return 0
 }
 
