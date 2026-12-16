@@ -80,17 +80,19 @@ else
 fi
 
 # --- 2. AGY: plugin oficial cloudflare@antigravity-plugins-partners -----------
+# Preferir el binario/shim real de mise antes del wrapper interactivo ~/.local/bin/agy
+# (que inyecta --settings / --dangerously-skip-permissions).
 AGY_BIN=""
-if [[ -x "$home/.local/bin/agy" ]]; then
-  AGY_BIN="$home/.local/bin/agy"
-elif [[ -x "$home/.local/share/mise/shims/agy" ]]; then
+if [[ -x "$home/.local/share/mise/shims/agy" ]]; then
   AGY_BIN="$home/.local/share/mise/shims/agy"
 elif command -v agy >/dev/null 2>&1; then
   AGY_BIN="$(command -v agy)"
+elif [[ -x "$home/.local/bin/agy" ]]; then
+  AGY_BIN="$home/.local/bin/agy"
 fi
 
 if [[ -n "$AGY_BIN" ]]; then
-  if HOME="$home" "$AGY_BIN" plugin list --json | jq -e '
+  if HOME="$home" "$AGY_BIN" plugin list --json 2>/dev/null | jq -e '
     (if type == "array" then .
       elif type == "object" then (.plugins // [])
       else [] end)
@@ -99,7 +101,16 @@ if [[ -n "$AGY_BIN" ]]; then
     echo "==> [chezmoi] Plugin cloudflare de AGY ya instalado."
   else
     echo "==> [chezmoi] Instalando plugin cloudflare@antigravity-plugins-partners en AGY..."
-    HOME="$home" "$AGY_BIN" plugin install cloudflare@antigravity-plugins-partners
+    agy_err="$(HOME="$home" "$AGY_BIN" plugin install cloudflare@antigravity-plugins-partners 2>&1)" && agy_rc=0 || agy_rc=$?
+    if [[ "$agy_rc" -eq 0 ]]; then
+      printf '%s\n' "$agy_err"
+    elif grep -Eqi 'unknown marketplace|not logged in|unauthorized|keyring' <<<"$agy_err"; then
+      printf '%s\n' "$agy_err" >&2
+      echo "==> [chezmoi] Aviso: AGY requiere sesión iniciada / keyring desbloqueado para instalar cloudflare@antigravity-plugins-partners; omitiendo sin bloquear chezmoi (vuelve a correr chezmoi apply dentro de la sesión tras 'agy login')." >&2
+    else
+      printf '%s\n' "$agy_err" >&2
+      exit "$agy_rc"
+    fi
   fi
 else
   echo "==> [chezmoi] Aviso: agy no está en PATH; se omite plugin cloudflare de AGY."

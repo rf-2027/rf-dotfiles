@@ -299,5 +299,25 @@ check "rollo: recibe openboard y NO recibe cloudflare, tinyfish, ticktick ni hon
 check "rollo: no crea ~/.config/cloudflare, ~/.config/honcho ni ~/.gemini/AGENTS.md" \
   bash -c '[ ! -e "$1" ] && [ ! -e "$2" ] && [ ! -e "$3" ]' _ "$h/.config/cloudflare" "$h/.config/honcho" "$h/.gemini/AGENTS.md"
 
+# --- Caso 5: AGY sin login / headless (unknown marketplace) avisa y continúa --
+h="$(mktemp -d "$WORK/headless-agy.XXXX")"
+render_hook "$h" niri-classic
+install_fakes "$h"
+cat > "$h/bin/agy" << 'EOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "plugin list") printf '%s\n' '[]' ;;
+  "plugin install")
+    echo "Error: unknown marketplace: antigravity-plugins-partners" >&2
+    exit 1
+    ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$h/bin/agy"
+check "AGY sin keyring/login: hook no bloquea chezmoi y termina con 0" run_hook "$h"
+check "AGY sin keyring/login: igual instala cf CLI y añade regla en AGENTS.md" \
+  bash -c '[ -f "$1/state/npm-cf" ] && grep -Fq "cf CLI" "$1/.gemini/AGENTS.md"' _ "$h"
+
 printf '\n%d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]
