@@ -160,6 +160,7 @@ t3code-telemetry.sh
 .config/omarchy/**
 .config/pipewire/**
 .config/qBittorrent/**
+.config/ravn-wt/**
 .config/rclone/**
 .config/satty/**
 .config/spicetify/**
@@ -226,7 +227,7 @@ t3code-telemetry.sh
 # Statusline de Grok, skills-sync y repos-sync: todas las secciones, excepto guest y sandbox
 {{ if or (eq .chezmoi.username "guest") (eq .chezmoi.username "sandbox") }}
 .grok/statusline.sh
-.local/bin/rf-repos-sync
+.config/ravn-wt/**
 install-repos-sync.sh
 install-skills-sync.sh
 {{ end }}
