@@ -163,10 +163,14 @@ check "niri: TickTick de Grok apunta a mcp.ticktick.com" \
 import sys, tomllib
 from pathlib import Path
 data = tomllib.loads(Path(sys.argv[1]).read_text())
-ok = data["mcp_servers"]["ticktick"] == {"url": "https://mcp.ticktick.com", "enabled": True}
+ok = data["mcp_servers"]["tinyfish"] == {"url": "https://agent.tinyfish.ai/mcp", "enabled": True}
+ok = ok and data["mcp_servers"]["ticktick"] == {"url": "https://mcp.ticktick.com", "enabled": True}
 ok = ok and data["mcp_servers"]["honcho"]["url"] == "https://mcp.honcho.dev"
 ok = ok and data["mcp_servers"]["honcho"]["bearer_token_file"] == "~/.config/honcho/api-key"
-ok = ok and data["mcp_servers"]["honcho"]["headers"] == {"X-Honcho-Plugin": "grok"}
+ok = ok and data["mcp_servers"]["honcho"]["headers"] == {
+    "X-Honcho-Plugin": "grok",
+    "X-Honcho-Workspace-ID": "UNICA",
+}
 ok = ok and data["mcp_servers"]["openboard"]["command"] == "kaku-board"
 sys.exit(0 if ok else 1)
 PY
@@ -182,7 +186,7 @@ check "niri: Gemini deja tinyfish, ticktick y honcho" \
   jq -e --arg auth "Bearer hch-test-key" '
     .mcpServers.tinyfish == {"url":"https://agent.tinyfish.ai/mcp","disabled":false}
     and .mcpServers.ticktick == {"url":"https://mcp.ticktick.com","disabled":false}
-    and .mcpServers.honcho == {"url":"https://mcp.honcho.dev","headers":{"X-Honcho-Plugin":"antigravity","Authorization":$auth},"disabled":false}
+    and .mcpServers.honcho == {"url":"https://mcp.honcho.dev","headers":{"X-Honcho-Plugin":"antigravity","X-Honcho-Workspace-ID":"UNICA","Authorization":$auth},"disabled":false}
   ' "$h/.gemini/config/mcp_config.json"
 check "niri: con clave, mcp_config.json queda en 600" \
   [ "$(stat -c %a "$h/.gemini/config/mcp_config.json")" == "600" ]
