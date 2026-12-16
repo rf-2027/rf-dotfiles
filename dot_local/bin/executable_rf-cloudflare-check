@@ -207,12 +207,12 @@ check_mcps_and_skills() {
   printf '==> 3. MCP y skills de Cloudflare (%s)\n' "$MCP_URL"
 
   local agy_bin=""
-  if [[ -x "$HOME/.local/bin/agy" ]]; then
-    agy_bin="$HOME/.local/bin/agy"
-  elif [[ -x "$HOME/.local/share/mise/shims/agy" ]]; then
+  if [[ -x "$HOME/.local/share/mise/shims/agy" ]]; then
     agy_bin="$HOME/.local/share/mise/shims/agy"
   elif command -v agy >/dev/null 2>&1; then
     agy_bin="$(command -v agy)"
+  elif [[ -x "$HOME/.local/bin/agy" ]]; then
+    agy_bin="$HOME/.local/bin/agy"
   fi
 
   if [[ -n "$agy_bin" ]] && command -v jq >/dev/null 2>&1; then
