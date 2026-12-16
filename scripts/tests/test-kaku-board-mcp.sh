@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# test-kaku-board-mcp.sh — Configuración MCP de KakuBoard para AGY (#222).
+# test-kaku-board-mcp.sh — Configuración MCP de KakuBoard para AGY y Grok.
 #
 # Verifica el comportamiento observable vía chezmoi en directorios temporales
 # aislados (sin tocar $HOME):
@@ -14,11 +14,16 @@
 # - JSON inválido o no-objeto falla sin pisar el archivo.
 # - chezmoi managed incluye .gemini/config/mcp_config.json en clavis, omarchy
 #   y nyxuri, y lo excluye en clavis-upstream.
+# - El hook de Grok deja [mcp_servers.openboard] en ~/.grok/config.toml con el
+#   mismo contrato (enabled = true), conserva el resto del TOML, es
+#   idempotente, no pisa TOML inválido ni una clave suelta que chocaría, y
+#   el script entra en clavis/omarchy/nyxuri y sale en clavis-upstream.
 # ==============================================================================
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MODIFY_SCRIPT="$REPO_ROOT/dot_gemini/config/modify_mcp_config.json"
+GROK_HOOK="$REPO_ROOT/run_after_configure-grok-kaku-board-mcp.sh.tmpl"
 
 PASS_COUNT=0
 FAIL_COUNT=0
@@ -26,7 +31,7 @@ pass() { PASS_COUNT=$((PASS_COUNT + 1)); printf '  [PASS] %s\n' "$1"; }
 fail() { FAIL_COUNT=$((FAIL_COUNT + 1)); printf '  [FAIL] %s\n' "$1" >&2; }
 check() { local d="$1"; shift; if "$@"; then pass "$d"; else fail "$d"; fi; }
 
-for tool in chezmoi jq; do
+for tool in chezmoi jq python3; do
   command -v "$tool" >/dev/null || { echo "falta $tool" >&2; exit 1; }
 done
 
@@ -35,8 +40,12 @@ trap 'rm -rf "$WORK"' EXIT
 
 check "modify_mcp_config.json existe y es ejecutable" [ -x "$MODIFY_SCRIPT" ]
 check "modify_mcp_config.json no hardcodea /home/<user>" [ -z "$(grep -F '/home/' "$MODIFY_SCRIPT" || true)" ]
+check "hook de Grok existe y es ejecutable" [ -x "$GROK_HOOK" ]
+check "hook de Grok no es run_onchange" [ -z "$(basename "$GROK_HOOK" | grep -F onchange || true)" ]
+check "hook de Grok no hardcodea /home/<user>" [ -z "$(grep -F '/home/' "$GROK_HOOK" || true)" ]
 if command -v shellcheck >/dev/null 2>&1; then
   check "modify_mcp_config.json pasa shellcheck" shellcheck "$MODIFY_SCRIPT"
+  check "hook de Grok pasa shellcheck" shellcheck "$GROK_HOOK"
 fi
 
 # --- Perfiles: incluido en clavis/omarchy/nyxuri, excluido en clavis-upstream ---
@@ -47,6 +56,14 @@ managed() {
     --config="$WORK/managed.toml" \
     --persistent-state="$WORK/managed.boltdb" \
     --include=files -p relative
+}
+
+managed_scripts() {
+  CHEZMOI_PROFILE="$1" chezmoi managed \
+    --source="$REPO_ROOT" \
+    --config="$WORK/managed.toml" \
+    --persistent-state="$WORK/managed.boltdb" \
+    --include=scripts -p relative
 }
 
 for profile in clavis omarchy nyxuri clavis-upstream; do
@@ -60,6 +77,14 @@ done
 
 check "clavis-upstream excluye .gemini completamente" \
   [ -z "$(CHEZMOI_PROFILE=clavis-upstream chezmoi managed --source="$REPO_ROOT" --config="$WORK/managed.toml" --persistent-state="$WORK/managed.boltdb" -p relative | grep -E '^\.gemini(/|$)' || true)" ]
+
+for profile in clavis omarchy nyxuri; do
+  check "$profile incluye script configure-grok-kaku-board-mcp.sh" \
+    grep -Fxq 'configure-grok-kaku-board-mcp.sh' <(managed_scripts "$profile")
+done
+
+check "clavis-upstream excluye script configure-grok-kaku-board-mcp.sh" \
+  [ -z "$(managed_scripts clavis-upstream | grep -F 'configure-grok-kaku-board-mcp.sh' || true)" ]
 
 # --- Helpers de sandbox chezmoi ------------------------------------------------
 new_sandbox() {
@@ -199,6 +224,131 @@ check_invalid_payload() {
 check_invalid_payload corrupt "JSON corrupto" '{invalid json'
 check_invalid_payload non-object "JSON no-objeto" '["not","an","object"]'
 check_invalid_payload bad-mcp-servers ".mcpServers no-objeto" '{"mcpServers":["bad"]}'
+
+# --- Grok: [mcp_servers.openboard] en ~/.grok/config.toml ----------------------
+render_grok_hook() {
+  local h="$1"
+  HOME="$h" chezmoi execute-template --source="$REPO_ROOT" < "$GROK_HOOK" > "$h/hook.sh"
+}
+
+assert_grok_openboard() {
+  python3 - "$1" << 'PY'
+import sys
+import tomllib
+from pathlib import Path
+data = tomllib.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+ob = data.get("mcp_servers", {}).get("openboard")
+expected = {
+    "command": "kaku-board",
+    "args": ["mcp"],
+    "env": {"OPENBOARD_STORE": "/z/kaku-board/OpenBoard.sqlite"},
+    "enabled": True,
+}
+sys.exit(0 if ob == expected else 1)
+PY
+}
+
+new_grok_home() {
+  local name="$1"
+  local h="$WORK/grok-$name"
+  rm -rf "$h"
+  mkdir -p "$h"
+  printf '%s' "$h"
+}
+
+h="$(new_grok_home missing)"
+render_grok_hook "$h"
+check "grok render sin placeholders" [ -z "$(grep -F '{{' "$h/hook.sh" || true)" ]
+check "grok ausente: termina con 0" bash "$h/hook.sh"
+check "grok ausente: crea [mcp_servers.openboard]" assert_grok_openboard "$h/.grok/config.toml"
+check "grok ausente: permisos 644" [ "$(stat -c %a "$h/.grok/config.toml")" == "644" ]
+
+h="$(new_grok_home whitespace)"
+mkdir -p "$h/.grok"
+printf '   \n\t\n' > "$h/.grok/config.toml"
+render_grok_hook "$h"
+check "grok solo espacios: termina con 0" bash "$h/hook.sh"
+check "grok solo espacios: crea [mcp_servers.openboard]" assert_grok_openboard "$h/.grok/config.toml"
+
+h="$(new_grok_home merge)"
+mkdir -p "$h/.grok"
+cat > "$h/.grok/config.toml" << 'EOF'
+[ui]
+permission_mode = "always-approve"
+
+[[cli.channels.unified.sources]]
+url = "https://example.invalid/cli"
+auth = "anonymous"
+
+[mcp_servers.filesystem]
+command = "npx"
+args = ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]
+
+[mcp_servers.openboard]
+command = "/opt/legacy/bin/openboard"
+args = ["serve"]
+enabled = false
+
+[mcp_servers.openboard.env]
+OPENBOARD_STORE = "/tmp/stale.sqlite"
+
+[ui.status_line]
+type = "command"
+command = "~/.grok/statusline.sh"
+refresh_interval = 300
+EOF
+chmod 600 "$h/.grok/config.toml"
+render_grok_hook "$h"
+check "grok obsoleto: termina con 0" bash "$h/hook.sh"
+check "grok obsoleto: actualiza openboard" assert_grok_openboard "$h/.grok/config.toml"
+check "grok obsoleto: conserva permission_mode" \
+  grep -F -q 'permission_mode = "always-approve"' "$h/.grok/config.toml"
+check "grok obsoleto: conserva la fuente del canal" \
+  grep -F -q 'url = "https://example.invalid/cli"' "$h/.grok/config.toml"
+check "grok obsoleto: conserva el array de fuentes" \
+  grep -F -q '[[cli.channels.unified.sources]]' "$h/.grok/config.toml"
+check "grok obsoleto: conserva filesystem" \
+  python3 - "$h/.grok/config.toml" << 'PY'
+import sys, tomllib
+from pathlib import Path
+data = tomllib.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+fs = data.get("mcp_servers", {}).get("filesystem")
+sys.exit(0 if fs == {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]} else 1)
+PY
+check "grok obsoleto: conserva statusline" \
+  grep -F -q 'command = "~/.grok/statusline.sh"' "$h/.grok/config.toml"
+check "grok obsoleto: quita el binario legado" \
+  [ -z "$(grep -F '/opt/legacy' "$h/.grok/config.toml" || true)" ]
+check "grok obsoleto: quita el almacén viejo" \
+  [ -z "$(grep -F '/tmp/stale.sqlite' "$h/.grok/config.toml" || true)" ]
+check "grok obsoleto: conserva permisos 600" [ "$(stat -c %a "$h/.grok/config.toml")" == "600" ]
+
+g_inode="$(stat -c %i "$h/.grok/config.toml")"
+g_sum="$(sha256sum "$h/.grok/config.toml")"
+check "grok segunda corrida: termina con 0" bash "$h/hook.sh"
+check "grok segunda corrida: mismo inode" [ "$g_inode" == "$(stat -c %i "$h/.grok/config.toml")" ]
+check "grok segunda corrida: mismo contenido" [ "$g_sum" == "$(sha256sum "$h/.grok/config.toml")" ]
+
+h="$(new_grok_home invalid)"
+mkdir -p "$h/.grok"
+printf '[ui\nbroken =\n' > "$h/.grok/config.toml"
+bad_sum="$(sha256sum "$h/.grok/config.toml")"
+render_grok_hook "$h"
+rc=0
+bash "$h/hook.sh" >/dev/null 2>&1 || rc=$?
+check "grok TOML inválido: falla con código != 0" [ "$rc" -ne 0 ]
+check "grok TOML inválido: no modifica el archivo" [ "$bad_sum" == "$(sha256sum "$h/.grok/config.toml")" ]
+
+h="$(new_grok_home dotted)"
+mkdir -p "$h/.grok"
+printf '%s\n' 'mcp_servers.openboard.command = "/opt/legacy/bin/openboard"' '[ui]' 'permission_mode = "always-approve"' > "$h/.grok/config.toml"
+cp "$h/.grok/config.toml" "$h/before.toml"
+render_grok_hook "$h"
+rc=0
+bash "$h/hook.sh" >/dev/null 2>&1 || rc=$?
+check "grok clave suelta de openboard: falla con código != 0" [ "$rc" -ne 0 ]
+check "grok clave suelta de openboard: no modifica el archivo" \
+  cmp -s "$h/before.toml" "$h/.grok/config.toml"
 
 printf '\n%d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]
