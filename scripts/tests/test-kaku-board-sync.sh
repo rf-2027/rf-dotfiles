@@ -10,6 +10,8 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SYNC_BIN="$REPO_ROOT/dot_local/bin/executable_rf-kaku-board-sync"
+HOOK_TMPL="$REPO_ROOT/run_onchange_after_install-kaku-board-sync.sh.tmpl"
+AGENTS_DOC="$REPO_ROOT/AGENTS.md"
 
 PASS_COUNT=0
 FAIL_COUNT=0
@@ -17,7 +19,7 @@ pass() { PASS_COUNT=$((PASS_COUNT + 1)); printf '  [PASS] %s\n' "$1"; }
 fail() { FAIL_COUNT=$((FAIL_COUNT + 1)); printf '  [FAIL] %s\n' "$1" >&2; }
 check() { local d="$1"; shift; if "$@"; then pass "$d"; else fail "$d"; fi; }
 
-for tool in bash git make sqlite3 flock; do
+for tool in bash git make sqlite3 flock chezmoi; do
   command -v "$tool" >/dev/null || { echo "falta $tool" >&2; exit 1; }
 done
 
@@ -444,6 +446,279 @@ rc=0
 nonotify_err="$(run_sync "$C_NONOTIFY" RF_KAKU_BOARD_NOTIFY="/nonexistent/notify-send" 2>&1)" || rc=$?
 check_nonotify_clean() { [[ "$rc" -eq 1 ]] && ! grep -qi 'notify-send' <<<"$nonotify_err"; }
 check "notificador ausente: sale con 1 limpio sin error de notify-send" check_nonotify_clean
+
+# --- 12. Hook de chezmoi: guardas estáticas y renderizado ---------------------
+check_hook_no_home() { [[ -f "$HOOK_TMPL" ]] && ! grep -Fq '/home/' "$HOOK_TMPL"; }
+check_hook_hash_trigger() {
+  [[ -f "$HOOK_TMPL" ]] &&
+    grep -Fq 'dot_local/bin/executable_rf-kaku-board-sync' "$HOOK_TMPL" &&
+    grep -Fq 'sha256sum' "$HOOK_TMPL"
+}
+
+check "hook: run_onchange_after_install-kaku-board-sync.sh.tmpl existe y es ejecutable" [ -x "$HOOK_TMPL" ]
+check "hook: sin rutas /home/<user> codificadas en plantilla" check_hook_no_home
+check "hook: incluye hash trigger de executable_rf-kaku-board-sync" check_hook_hash_trigger
+
+HOOK_RENDERED="$WORK/hook-niri.sh"
+if [[ -f "$HOOK_TMPL" ]]; then
+  chezmoi execute-template --source="$REPO_ROOT" \
+    --override-data '{"chezmoi":{"username":"niri","homeDir":"/tmp/fakehome-kaku"}}' \
+    < "$HOOK_TMPL" > "$HOOK_RENDERED"
+  chmod +x "$HOOK_RENDERED"
+
+  check_rendered_no_placeholders() { ! grep -Fq '{{' "$HOOK_RENDERED"; }
+  check_rendered_no_home() { ! grep -Fq '/home/' "$HOOK_RENDERED"; }
+  check_rendered_shebang() { [[ "$(head -n 1 "$HOOK_RENDERED")" == '#!/usr/bin/env bash' ]]; }
+
+  check "hook renderizado (niri): sin placeholders de plantilla" check_rendered_no_placeholders
+  check "hook renderizado (niri): sin rutas /home/<user>" check_rendered_no_home
+  check "hook renderizado (niri): inicia con shebang bash" check_rendered_shebang
+  check "hook renderizado (niri): pasa bash -n" bash -n "$HOOK_RENDERED"
+  if command -v shellcheck >/dev/null 2>&1; then
+    check "hook renderizado (niri): pasa shellcheck" shellcheck "$HOOK_RENDERED"
+  fi
+
+  for excluded_user in guest sandbox; do
+    chezmoi execute-template --source="$REPO_ROOT" \
+      --override-data "{\"chezmoi\":{\"username\":\"$excluded_user\",\"homeDir\":\"/tmp/fakehome-kaku\"}}" \
+      < "$HOOK_TMPL" > "$WORK/hook-$excluded_user.sh"
+    check "hook renderizado ($excluded_user): pasa bash -n" bash -n "$WORK/hook-$excluded_user.sh"
+    check "hook renderizado ($excluded_user): sale inmediatamente con exit 0" \
+      grep -Fxq 'exit 0' "$WORK/hook-$excluded_user.sh"
+  done
+else
+  fail "hook renderizado (niri): falta $HOOK_TMPL"
+fi
+
+# --- 13. Hook en sandbox (bus activo, idempotente, headless, no-dueño) --------
+if [[ -x "$HOOK_RENDERED" ]]; then
+  HOOK_FAKEBIN="$WORK/hook-fakebin"
+  mkdir -p "$HOOK_FAKEBIN"
+
+  cat > "$HOOK_FAKEBIN/systemctl" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${FAKE_SYSTEMCTL_LOG:?}"
+exit "${FAKE_SYSTEMCTL_RC:-0}"
+EOF
+
+  cat > "$HOOK_FAKEBIN/loginctl" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${FAKE_LOGINCTL_LOG:?}"
+if [[ "${1:-}" == "show-user" ]]; then
+  cat "${FAKE_LINGER_STATE:?}"
+  exit 0
+fi
+if [[ "${1:-}" == "enable-linger" ]]; then
+  if [[ "${FAKE_LOGINCTL_ENABLE_RC:-0}" -ne 0 ]]; then
+    exit "${FAKE_LOGINCTL_ENABLE_RC}"
+  fi
+  printf 'yes\n' > "${FAKE_LINGER_STATE:?}"
+  exit 0
+fi
+exit 0
+EOF
+  chmod +x "$HOOK_FAKEBIN/systemctl" "$HOOK_FAKEBIN/loginctl"
+
+  run_hook() {
+    local sb="$1"
+    shift
+    env \
+      FAKE_SYSTEMCTL_LOG="$sb/systemctl.log" \
+      FAKE_LOGINCTL_LOG="$sb/loginctl.log" \
+      FAKE_LINGER_STATE="$sb/linger.state" \
+      RF_KAKU_BOARD_SYNC_HOME="$sb/home" \
+      RF_KAKU_BOARD_SYNC_OWNER="niri" \
+      RF_KAKU_BOARD_SYNC_USER="niri" \
+      RF_KAKU_BOARD_SYNC_SYSTEMCTL="$HOOK_FAKEBIN/systemctl" \
+      RF_KAKU_BOARD_SYNC_LOGINCTL="$HOOK_FAKEBIN/loginctl" \
+      "$@" \
+      bash "$HOOK_RENDERED"
+  }
+
+  # 13a. Bus systemd --user activo (usuario dueño: niri)
+  SB_ACTIVE="$WORK/sb-active"
+  mkdir -p "$SB_ACTIVE/home/.local/bin"
+  : > "$SB_ACTIVE/systemctl.log"
+  : > "$SB_ACTIVE/loginctl.log"
+  printf 'no\n' > "$SB_ACTIVE/linger.state"
+
+  rc=0
+  run_hook "$SB_ACTIVE" >/dev/null || rc=$?
+
+  SVC_FILE="$SB_ACTIVE/home/.config/systemd/user/rf-kaku-board-sync.service"
+  TMR_FILE="$SB_ACTIVE/home/.config/systemd/user/rf-kaku-board-sync.timer"
+  TMR_LINK="$SB_ACTIVE/home/.config/systemd/user/timers.target.wants/rf-kaku-board-sync.timer"
+
+  check_service_content() {
+    [[ -f "$SVC_FILE" ]] &&
+      grep -Fxq "ExecStart=$SB_ACTIVE/home/.local/bin/rf-kaku-board-sync" "$SVC_FILE" &&
+      grep -Fxq "ConditionPathExists=$SB_ACTIVE/home/.local/bin/rf-kaku-board-sync" "$SVC_FILE" &&
+      grep -Fxq "Type=oneshot" "$SVC_FILE" &&
+      ! grep -Fq "OnFailure=" "$SVC_FILE" &&
+      ! grep -Fq "/home/niri" "$SVC_FILE"
+  }
+  check_timer_content() {
+    [[ -f "$TMR_FILE" ]] &&
+      grep -Fxq "OnCalendar=hourly" "$TMR_FILE" &&
+      grep -Fxq "Persistent=true" "$TMR_FILE" &&
+      grep -Eq "^RandomizedDelaySec=" "$TMR_FILE" &&
+      grep -Fxq "Unit=rf-kaku-board-sync.service" "$TMR_FILE" &&
+      grep -Fxq "WantedBy=timers.target" "$TMR_FILE"
+  }
+  check_timer_symlink() {
+    [[ -L "$TMR_LINK" && "$(readlink "$TMR_LINK")" == "../rf-kaku-board-sync.timer" ]]
+  }
+
+  check "hook en sandbox (bus activo): sale con 0" [ "$rc" -eq 0 ]
+  check "hook en sandbox (bus activo): escribe rf-kaku-board-sync.service válido sin OnFailure ni /home/niri" check_service_content
+  check "hook en sandbox (bus activo): escribe rf-kaku-board-sync.timer horario persistente" check_timer_content
+  check "hook en sandbox (bus activo): crea symlink en timers.target.wants" check_timer_symlink
+  check "hook en sandbox (bus activo): ejecuta systemctl --user daemon-reload" \
+    grep -Fxq -- '--user daemon-reload' "$SB_ACTIVE/systemctl.log"
+  check "hook en sandbox (bus activo): ejecuta systemctl --user enable --now rf-kaku-board-sync.timer" \
+    grep -Fxq -- '--user enable --now rf-kaku-board-sync.timer' "$SB_ACTIVE/systemctl.log"
+  check "hook en sandbox (bus activo): activa linger para niri" \
+    grep -Fxq -- 'enable-linger niri' "$SB_ACTIVE/loginctl.log"
+
+  # 13b. Idempotente: segunda corrida no altera unidades ni vuelve a invocar enable-linger
+  svc_sha_before="$(file_sha "$SVC_FILE")"
+  tmr_sha_before="$(file_sha "$TMR_FILE")"
+  : > "$SB_ACTIVE/systemctl.log"
+  : > "$SB_ACTIVE/loginctl.log"
+
+  rc=0
+  run_hook "$SB_ACTIVE" >/dev/null || rc=$?
+
+  check_idempotent_units() {
+    [[ "$(file_sha "$SVC_FILE")" == "$svc_sha_before" ]] &&
+      [[ "$(file_sha "$TMR_FILE")" == "$tmr_sha_before" ]] &&
+      [[ -L "$TMR_LINK" && "$(readlink "$TMR_LINK")" == "../rf-kaku-board-sync.timer" ]]
+  }
+  check_no_repeat_linger() { ! grep -Fq 'enable-linger' "$SB_ACTIVE/loginctl.log"; }
+
+  check "idempotente: segunda corrida sale con 0" [ "$rc" -eq 0 ]
+  check "idempotente: conserva unidades y symlink idénticos" check_idempotent_units
+  check "idempotente: no vuelve a llamar enable-linger cuando linger ya es yes" check_no_repeat_linger
+
+  # 13c. Modo headless (systemctl --user falla con 1)
+  SB_HEADLESS="$WORK/sb-headless"
+  mkdir -p "$SB_HEADLESS/home/.local/bin"
+  : > "$SB_HEADLESS/systemctl.log"
+  : > "$SB_HEADLESS/loginctl.log"
+  printf 'no\n' > "$SB_HEADLESS/linger.state"
+
+  rc=0
+  run_hook "$SB_HEADLESS" FAKE_SYSTEMCTL_RC=1 >/dev/null || rc=$?
+
+  check_headless_files() {
+    [[ -f "$SB_HEADLESS/home/.config/systemd/user/rf-kaku-board-sync.service" ]] &&
+      [[ -f "$SB_HEADLESS/home/.config/systemd/user/rf-kaku-board-sync.timer" ]] &&
+      [[ -L "$SB_HEADLESS/home/.config/systemd/user/timers.target.wants/rf-kaku-board-sync.timer" ]] &&
+      [[ "$(readlink "$SB_HEADLESS/home/.config/systemd/user/timers.target.wants/rf-kaku-board-sync.timer")" == "../rf-kaku-board-sync.timer" ]]
+  }
+  check "hook en sandbox (headless): sale con 0 sin bus systemd --user" [ "$rc" -eq 0 ]
+  check "hook en sandbox (headless): escribe unidades y symlink en disco" check_headless_files
+  check "hook en sandbox (headless): activa linger para niri" \
+    grep -Fxq -- 'enable-linger niri' "$SB_HEADLESS/loginctl.log"
+
+  # 13d. Usuarios que no son dueños del tablero (niri-classic, rollo)
+  for other_user in niri-classic rollo; do
+    SB_OTHER="$WORK/sb-other-$other_user"
+    mkdir -p "$SB_OTHER/home"
+    : > "$SB_OTHER/systemctl.log"
+    : > "$SB_OTHER/loginctl.log"
+    printf 'no\n' > "$SB_OTHER/linger.state"
+
+    rc=0
+    run_hook "$SB_OTHER" RF_KAKU_BOARD_SYNC_USER="$other_user" >/dev/null || rc=$?
+
+    check_other_untouched() {
+      [[ ! -e "$SB_OTHER/home/.config/systemd/user/rf-kaku-board-sync.service" ]] &&
+        [[ ! -e "$SB_OTHER/home/.config/systemd/user/rf-kaku-board-sync.timer" ]] &&
+        [[ ! -s "$SB_OTHER/systemctl.log" ]] &&
+        [[ ! -s "$SB_OTHER/loginctl.log" ]]
+    }
+    check "hook en sandbox (no-dueño $other_user): sale con 0" [ "$rc" -eq 0 ]
+    check "hook en sandbox (no-dueño $other_user): no escribe unidades ni llama systemctl/loginctl" check_other_untouched
+  done
+
+  # 13e. Fallo al habilitar linger: avisa en normal (rc=0) y falla en RF_APPLY_FULL=1 (rc!=0)
+  SB_LINGER_FAIL="$WORK/sb-linger-fail"
+  mkdir -p "$SB_LINGER_FAIL/home"
+  : > "$SB_LINGER_FAIL/systemctl.log"
+  : > "$SB_LINGER_FAIL/loginctl.log"
+  printf 'no\n' > "$SB_LINGER_FAIL/linger.state"
+
+  # Usar PATH sin sudo para verificar el fallback sin privilegios
+  NO_SUDO_PATH="$WORK/nosudo-bin"
+  mkdir -p "$NO_SUDO_PATH"
+  for bin in bash cat ln mkdir printf dirname; do
+    ln -sfn "$(command -v "$bin")" "$NO_SUDO_PATH/$bin"
+  done
+
+  rc=0
+  run_hook "$SB_LINGER_FAIL" PATH="$NO_SUDO_PATH" FAKE_LOGINCTL_ENABLE_RC=1 RF_APPLY_FULL=0 >/dev/null 2>&1 || rc=$?
+  check "hook en sandbox (fallo linger, RF_APPLY_FULL=0): avisa y sale con 0" [ "$rc" -eq 0 ]
+
+  rc=0
+  run_hook "$SB_LINGER_FAIL" PATH="$NO_SUDO_PATH" FAKE_LOGINCTL_ENABLE_RC=1 RF_APPLY_FULL=1 >/dev/null 2>&1 || rc=$?
+  check "hook en sandbox (fallo linger, RF_APPLY_FULL=1): falla con rc!=0" [ "$rc" -ne 0 ]
+fi
+
+# --- 14. Matriz de perfiles (coincide con kaku-board-data.sh) -----------------
+: > "$WORK/chezmoi.toml"
+
+managed_list() {
+  local profile="$1" user="$2" kind="$3"
+  CHEZMOI_PROFILE="$profile" chezmoi managed \
+    --source="$REPO_ROOT" \
+    --config="$WORK/chezmoi.toml" \
+    --persistent-state="$WORK/state-${profile}-${user}.boltdb" \
+    --override-data "{\"chezmoi\":{\"username\":\"$user\",\"homeDir\":\"$WORK/h-${profile}-${user}\"}}" \
+    --include="$kind" -p relative
+}
+
+check_profile_included() {
+  local files scripts
+  files="$(managed_list "$1" "$2" files)"
+  scripts="$(managed_list "$1" "$2" scripts)"
+  grep -Fxq "kaku-board-data.sh" <<<"$scripts" &&
+    grep -Fxq "install-kaku-board-sync.sh" <<<"$scripts" &&
+    grep -Fxq ".local/bin/rf-kaku-board-sync" <<<"$files"
+}
+
+check_profile_excluded() {
+  local files scripts
+  files="$(managed_list "$1" "$2" files)"
+  scripts="$(managed_list "$1" "$2" scripts)"
+  ! grep -Fxq "kaku-board-data.sh" <<<"$scripts" &&
+    ! grep -Fxq "install-kaku-board-sync.sh" <<<"$scripts" &&
+    ! grep -Fxq ".local/bin/rf-kaku-board-sync" <<<"$files"
+}
+
+for pair in "clavis:niri" "omarchy:rollo" "nyxuri:nyxuri"; do
+  p="${pair%%:*}"; u="${pair##*:}"
+  check "perfiles: $p ($u) incluye rf-kaku-board-sync + hook igual que kaku-board-data.sh" \
+    check_profile_included "$p" "$u"
+done
+
+for pair in "clavis-upstream:niri-upstream" "clavis:guest" "clavis:sandbox" "omarchy:guest" "omarchy:sandbox"; do
+  p="${pair%%:*}"; u="${pair##*:}"
+  check "perfiles: $p ($u) excluye rf-kaku-board-sync + hook igual que kaku-board-data.sh" \
+    check_profile_excluded "$p" "$u"
+done
+
+# --- 15. Documentación en AGENTS.md -------------------------------------------
+check "AGENTS.md documenta rf-kaku-board-sync" \
+  grep -Fq 'rf-kaku-board-sync' "$AGENTS_DOC"
+check "AGENTS.md documenta rf-kaku-board-sync.timer" \
+  grep -Fq 'rf-kaku-board-sync.timer' "$AGENTS_DOC"
+check "AGENTS.md documenta run_onchange_after_install-kaku-board-sync.sh.tmpl" \
+  grep -Fq 'run_onchange_after_install-kaku-board-sync.sh.tmpl' "$AGENTS_DOC"
+check "AGENTS.md documenta scripts/tests/test-kaku-board-sync.sh" \
+  grep -Fq 'scripts/tests/test-kaku-board-sync.sh' "$AGENTS_DOC"
+check "AGENTS.md documenta cómo desactivar el timer" \
+  grep -Fq 'systemctl --user disable --now rf-kaku-board-sync.timer' "$AGENTS_DOC"
 
 printf '\n%d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

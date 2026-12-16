@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# Instala y habilita el servicio y timer systemd de usuario `rf-kaku-board-sync`
+# para respaldar el tablero de KakuBoard cada hora (solo para el usuario dueño)
+# y activa linger para que corra incluso sin sesión gráfica activa.
+# Funciona tanto con bus systemd --user activo como en modo headless (sudo -u <user> -H).
+# rf-kaku-board-sync hash: {{ include "dot_local/bin/executable_rf-kaku-board-sync" | sha256sum }}
+set -euo pipefail
+
+{{- if or (eq .chezmoi.username "guest") (eq .chezmoi.username "sandbox") }}
+exit 0
+{{- else }}
+
+TARGET_HOME="${RF_KAKU_BOARD_SYNC_HOME:-{{ .chezmoi.homeDir }}}"
+OWNER_USER="${RF_KAKU_BOARD_SYNC_OWNER:-niri}"
+CURRENT_USER="${RF_KAKU_BOARD_SYNC_USER:-{{ .chezmoi.username }}}"
+SCRIPT_PATH="${RF_KAKU_BOARD_SYNC_BIN:-$TARGET_HOME/.local/bin/rf-kaku-board-sync}"
+UNIT_DIR="${RF_KAKU_BOARD_SYNC_UNIT_DIR:-$TARGET_HOME/.config/systemd/user}"
+SYSTEMCTL_BIN="${RF_KAKU_BOARD_SYNC_SYSTEMCTL:-systemctl}"
+LOGINCTL_BIN="${RF_KAKU_BOARD_SYNC_LOGINCTL:-loginctl}"
+
+if [[ "$CURRENT_USER" != "$OWNER_USER" ]]; then
+  echo "==> [chezmoi] El timer rf-kaku-board-sync está reservado para el usuario dueño ($OWNER_USER); omitido para $CURRENT_USER."
+  exit 0
+fi
+
+echo "==> [chezmoi] Configurando respaldo horario de kaku-board (rf-kaku-board-sync.timer) para $CURRENT_USER..."
+
+install_unit() {
+  local dest="$UNIT_DIR/$1" content="$2"
+  if [[ -f "$dest" && "$(cat "$dest")" == "$content" ]]; then
+    return 1
+  fi
+  printf '%s\n' "$content" > "$dest"
+  return 0
+}
+
+ensure_linger() {
+  local state
+
+  if ! command -v "$LOGINCTL_BIN" >/dev/null 2>&1; then
+    echo "==> [chezmoi] Aviso: $LOGINCTL_BIN no disponible; no se pudo verificar linger para $OWNER_USER."
+    return 0
+  fi
+
+  state="$("$LOGINCTL_BIN" show-user "$OWNER_USER" -p Linger --value 2>/dev/null || true)"
+  if [[ "$state" == "yes" ]]; then
+    return 0
+  fi
+
+  if "$LOGINCTL_BIN" enable-linger "$OWNER_USER" >/dev/null 2>&1; then
+    echo "==> [chezmoi] Linger habilitado para $OWNER_USER."
+    return 0
+  fi
+
+  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+    if sudo "$LOGINCTL_BIN" enable-linger "$OWNER_USER" >/dev/null 2>&1; then
+      echo "==> [chezmoi] Linger habilitado para $OWNER_USER (vía sudo)."
+      return 0
+    fi
+  fi
+
+  if [[ "${RF_APPLY_FULL:-0}" == "1" ]]; then
+    echo "==> [chezmoi] ERROR: no se pudo activar linger para $OWNER_USER (se requiere permiso o sudo)." >&2
+    return 1
+  fi
+  echo "==> [chezmoi] Aviso: no se pudo activar linger para $OWNER_USER; omitido para no bloquear chezmoi."
+  return 0
+}
+
+service_content="$(cat <<EOF
+[Unit]
+Description=Respaldo horario del tablero de kaku-board en kaku-board-data
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=$SCRIPT_PATH
+
+[Service]
+Type=oneshot
+Nice=15
+IOSchedulingClass=idle
+TimeoutStartSec=5min
+Environment=PATH=$TARGET_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=$SCRIPT_PATH
+EOF
+)"
+
+timer_content="$(cat <<'EOF'
+[Unit]
+Description=Respaldar el tablero de kaku-board cada hora
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=5min
+Persistent=true
+Unit=rf-kaku-board-sync.service
+
+[Install]
+WantedBy=timers.target
+EOF
+)"
+
+mkdir -p "$UNIT_DIR" "$UNIT_DIR/timers.target.wants"
+install_unit "rf-kaku-board-sync.service" "$service_content" || true
+install_unit "rf-kaku-board-sync.timer" "$timer_content" || true
+
+# Asegura habilitación en disco incluso sin bus systemd --user (ej. sudo -u <user> -H).
+ln -sfn "../rf-kaku-board-sync.timer" "$UNIT_DIR/timers.target.wants/rf-kaku-board-sync.timer"
+
+if command -v "$SYSTEMCTL_BIN" >/dev/null 2>&1 && "$SYSTEMCTL_BIN" --user daemon-reload >/dev/null 2>&1; then
+  "$SYSTEMCTL_BIN" --user enable --now rf-kaku-board-sync.timer >/dev/null 2>&1 || true
+  echo "==> [chezmoi] rf-kaku-board-sync.timer activo."
+else
+  echo "==> [chezmoi] Sin bus systemd --user; rf-kaku-board-sync.timer queda habilitado en disco para el próximo login."
+fi
+
+ensure_linger
+{{- end }}
