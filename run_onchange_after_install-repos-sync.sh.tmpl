@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Instala y habilita el servicio y timer systemd de usuario `rf-repos-sync`
+# para clonar y mantener actualizados de forma segura los repositorios GitHub
+# en /z-home-repos/{.bare,repos} usando ravn-wt (inspirado en forkhub).
+# Funciona tanto con bus systemd --user activo como en modo headless (sudo -u <user> -H).
+# rf-repos-sync hash: {{ include "dot_local/bin/executable_rf-repos-sync" | sha256sum }}
+set -euo pipefail
+
+{{- if or (eq .chezmoi.username "guest") (eq .chezmoi.username "sandbox") }}
+exit 0
+{{- else }}
+
+TARGET_HOME="${RF_REPOS_SYNC_HOME:-{{ .chezmoi.homeDir }}}"
+BIN_PATH="${RF_REPOS_SYNC_BIN:-$TARGET_HOME/.local/bin/rf-repos-sync}"
+UNIT_DIR="${RF_REPOS_SYNC_UNIT_DIR:-$TARGET_HOME/.config/systemd/user}"
+SYSTEMCTL_BIN="${RF_REPOS_SYNC_SYSTEMCTL:-systemctl}"
+
+echo "==> [chezmoi] Configurando sincronización de repositorios GitHub (rf-repos-sync) para {{ .chezmoi.username }}..."
+
+install_unit() {
+  local dest="$UNIT_DIR/$1" content="$2"
+  if [[ -f "$dest" && "$(cat "$dest")" == "$content" ]]; then
+    return 1
+  fi
+  printf '%s\n' "$content" > "$dest"
+  return 0
+}
+
+service_content="$(cat <<EOF
+[Unit]
+Description=Sincronización segura de repositorios GitHub en /z-home-repos (ravn-wt)
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=$BIN_PATH
+ConditionPathIsDirectory=/z-home-repos
+
+[Service]
+Type=oneshot
+Nice=15
+IOSchedulingClass=idle
+TimeoutStartSec=45min
+Environment=PATH=$TARGET_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=$BIN_PATH --from-systemd
+EOF
+)"
+
+timer_content="$(cat <<'EOF'
+[Unit]
+Description=Actualizar repositorios GitHub en /z-home-repos al iniciar sesión
+
+[Timer]
+OnStartupSec=30s
+Unit=rf-repos-sync.service
+
+[Install]
+WantedBy=timers.target
+EOF
+)"
+
+mkdir -p "$UNIT_DIR" "$UNIT_DIR/timers.target.wants"
+install_unit "rf-repos-sync.service" "$service_content" || true
+install_unit "rf-repos-sync.timer" "$timer_content" || true
+
+# Asegura habilitación en disco incluso sin bus systemd --user (ej. sudo -u <user> -H).
+ln -sfn "../rf-repos-sync.timer" "$UNIT_DIR/timers.target.wants/rf-repos-sync.timer"
+
+if command -v "$SYSTEMCTL_BIN" >/dev/null 2>&1 && "$SYSTEMCTL_BIN" --user daemon-reload >/dev/null 2>&1; then
+  if ! "$SYSTEMCTL_BIN" --user is-enabled --quiet rf-repos-sync.timer 2>/dev/null || \
+     ! "$SYSTEMCTL_BIN" --user is-active --quiet rf-repos-sync.timer 2>/dev/null; then
+    "$SYSTEMCTL_BIN" --user enable --now rf-repos-sync.timer >/dev/null 2>&1 || true
+  fi
+  if [[ "${RF_REPOS_SYNC_NO_START:-0}" != "1" && -x "$BIN_PATH" && -d /z-home-repos && -w /z-home-repos ]]; then
+    "$SYSTEMCTL_BIN" --user start --no-block rf-repos-sync.service >/dev/null 2>&1 || true
+    echo "==> [chezmoi] rf-repos-sync.timer activo y sincronización disparada en segundo plano (--no-block)."
+  else
+    echo "==> [chezmoi] rf-repos-sync.timer activo."
+  fi
+else
+  echo "==> [chezmoi] Sin bus systemd --user; rf-repos-sync.timer queda habilitado para el próximo login."
+fi
+{{- end }}
