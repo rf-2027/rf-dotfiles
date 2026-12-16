@@ -209,6 +209,35 @@ check "niri segunda corrida: mismo inode de Grok" \
 check "niri segunda corrida: mismo inode de Gemini" \
   [ "$m_inode" == "$(stat -c %i "$h/.gemini/config/mcp_config.json")" ]
 
+h="$(mktemp -d "$WORK/niri-classic.XXXX")"
+render_hook "$h" niri-classic
+install_fakes "$h"
+mkdir -p "$h/.gemini/config"
+cat > "$h/.gemini/config/mcp_config.json" << 'EOF'
+{
+  "mcpServers": {
+    "openboard": {
+      "command": "kaku-board",
+      "args": ["mcp"],
+      "disabled": false
+    }
+  }
+}
+EOF
+check "niri-classic sin clave: termina con 0" run_hook "$h"
+check "niri-classic sin clave: Gemini conserva openboard y siembra sin autenticar" \
+  jq -e '
+    .mcpServers.openboard.command == "kaku-board"
+    and .mcpServers.tinyfish == {"url":"https://agent.tinyfish.ai/mcp","disabled":false}
+    and .mcpServers.ticktick == {"url":"https://mcp.ticktick.com","disabled":false}
+    and .mcpServers.honcho == {"url":"https://mcp.honcho.dev","headers":{"X-Honcho-Plugin":"antigravity","X-Honcho-Workspace-ID":"UNICA"},"disabled":false}
+    and (.mcpServers.honcho.headers | has("Authorization") | not)
+  ' "$h/.gemini/config/mcp_config.json"
+nc_inode="$(stat -c %i "$h/.gemini/config/mcp_config.json")"
+check "niri-classic segunda corrida: termina con 0" run_hook "$h"
+check "niri-classic segunda corrida: mismo inode de Gemini" \
+  [ "$nc_inode" == "$(stat -c %i "$h/.gemini/config/mcp_config.json")" ]
+
 h="$(mktemp -d "$WORK/bad.XXXX")"
 render_hook "$h" niri-classic
 install_fakes "$h"
