@@ -94,8 +94,8 @@ check "clavis gestiona .config/environment.d/90-kaku-board.conf" \
 check "clavis gestiona .zshenv" assert_has_line "$WORK/files-clavis.txt" '.zshenv'
 check "clavis gestiona .config/fish/conf.d/rf-common.fish" \
   assert_has_line "$WORK/files-clavis.txt" '.config/fish/conf.d/rf-common.fish'
-check "clavis gestiona .gemini/config/mcp_config.json" \
-  assert_has_line "$WORK/files-clavis.txt" '.gemini/config/mcp_config.json'
+check "clavis incluye script configure-agent-mcps.sh" \
+  assert_has_line "$WORK/scripts-clavis.txt" 'configure-agent-mcps.sh'
 check "clavis incluye script kaku-board-store.sh" \
   assert_has_line "$WORK/scripts-clavis.txt" 'kaku-board-store.sh'
 
@@ -105,8 +105,8 @@ check "omarchy excluye .config/environment.d/90-kaku-board.conf" \
 check "omarchy gestiona .zshenv" assert_has_line "$WORK/files-omarchy.txt" '.zshenv'
 check "omarchy gestiona .config/fish/conf.d/rf-common.fish" \
   assert_has_line "$WORK/files-omarchy.txt" '.config/fish/conf.d/rf-common.fish'
-check "omarchy gestiona .gemini/config/mcp_config.json" \
-  assert_has_line "$WORK/files-omarchy.txt" '.gemini/config/mcp_config.json'
+check "omarchy incluye script configure-agent-mcps.sh" \
+  assert_has_line "$WORK/scripts-omarchy.txt" 'configure-agent-mcps.sh'
 check "omarchy incluye script kaku-board-store.sh" \
   assert_has_line "$WORK/scripts-omarchy.txt" 'kaku-board-store.sh'
 
@@ -116,8 +116,8 @@ check "nyxuri excluye .config/environment.d/90-kaku-board.conf" \
 check "nyxuri excluye .config/fish/conf.d/rf-common.fish" \
   assert_no_line "$WORK/files-nyxuri.txt" '.config/fish/conf.d/rf-common.fish'
 check "nyxuri gestiona .zshenv" assert_has_line "$WORK/files-nyxuri.txt" '.zshenv'
-check "nyxuri gestiona .gemini/config/mcp_config.json" \
-  assert_has_line "$WORK/files-nyxuri.txt" '.gemini/config/mcp_config.json'
+check "nyxuri incluye script configure-agent-mcps.sh" \
+  assert_has_line "$WORK/scripts-nyxuri.txt" 'configure-agent-mcps.sh'
 check "nyxuri incluye script kaku-board-store.sh" \
   assert_has_line "$WORK/scripts-nyxuri.txt" 'kaku-board-store.sh'
 
@@ -128,8 +128,8 @@ check "clavis-upstream excluye .zshenv" \
   assert_no_line "$WORK/files-clavis-upstream.txt" '.zshenv'
 check "clavis-upstream excluye .config/fish/conf.d/rf-common.fish" \
   assert_no_line "$WORK/files-clavis-upstream.txt" '.config/fish/conf.d/rf-common.fish'
-check "clavis-upstream excluye .gemini/config/mcp_config.json" \
-  assert_no_line "$WORK/files-clavis-upstream.txt" '.gemini/config/mcp_config.json'
+check "clavis-upstream excluye script configure-agent-mcps.sh" \
+  assert_no_line "$WORK/scripts-clavis-upstream.txt" 'configure-agent-mcps.sh'
 check "clavis-upstream excluye script kaku-board-store.sh" \
   assert_no_line "$WORK/scripts-clavis-upstream.txt" 'kaku-board-store.sh'
 
@@ -266,7 +266,7 @@ else
 fi
 
 # --- Documentación en AGENTS.md ------------------------------------------------
-check "AGENTS.md documenta modify_mcp_config.json" grep -Fq 'modify_mcp_config.json' "$AGENTS_DOC"
+check "AGENTS.md documenta mcp-servers.json" grep -Fq 'mcp-servers.json' "$AGENTS_DOC"
 check "AGENTS.md documenta 90-kaku-board.conf" grep -Fq '90-kaku-board.conf' "$AGENTS_DOC"
 check "AGENTS.md documenta run_onchange_after_kaku-board-store.sh.tmpl" \
   grep -Fq 'run_onchange_after_kaku-board-store.sh.tmpl' "$AGENTS_DOC"

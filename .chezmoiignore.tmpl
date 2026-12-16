@@ -99,8 +99,7 @@ clavis-postinstall.sh
 configure-agy-statusline.sh
 configure-cursor-attribution.sh
 configure-cursor-statusline.sh
-configure-grok-kaku-board-mcp.sh
-configure-niri-agent-mcps.sh
+configure-agent-mcps.sh
 configure-grok-statusline.sh
 default-browser.sh
 enable-rf-stack-update.sh
@@ -199,6 +198,7 @@ t3code-telemetry.sh
 .config/systemd/user/rf-stack-update.service
 .config/systemd/user/rf-stack-update.timer
 .config/systemd/user/timers.target.wants/**
+.config/systemd/user-environment-generators/**
 
 # environment.d: solo entorno de sesión; fuera default-browser, t3code, mpvpaper, xdg-menu y kaku-board
 .config/environment.d/10-default-browser.conf

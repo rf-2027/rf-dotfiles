@@ -1,0 +1,298 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# rf-cloudflare-check — Verificación y arranque local de Cloudflare + Wrangler
+# + cf CLI + skills + MCP remoto (https://mcp.cloudflare.com/mcp) sin versionar
+# secretos en git. Verifica explícitamente la sesión en subshell no interactiva
+# (`sh -c 'wrangler whoami'`) igual que los agentes y `make deploy`.
+# ==============================================================================
+set -euo pipefail
+
+CF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/cloudflare"
+ACCOUNT_FILE="$CF_DIR/account-id"
+TOKEN_FILE="$CF_DIR/api-token"
+MCP_URL="https://mcp.cloudflare.com/mcp"
+MCP_NAME="cloudflare"
+
+PASS=0
+WARN=0
+FAIL=0
+
+ok()   { PASS=$((PASS + 1)); printf '  [OK]   %s\n' "$1"; }
+warn() { WARN=$((WARN + 1)); printf '  [WARN] %s\n' "$1"; }
+err()  { FAIL=$((FAIL + 1)); printf '  [FAIL] %s\n' "$1" >&2; }
+
+usage() {
+  cat <<'EOF'
+Uso: rf-cloudflare-check [opción]
+
+Sin opciones:
+  Verifica prerrequisitos (Node LTS, npm, glibc >= 2.35, wrangler, cf CLI),
+  archivos locales en ~/.config/cloudflare/ (permisos 0600, sin mostrar
+  secretos), plugin/skills/MCP de Cloudflare en AGY, Cursor y OpenCode, y
+  autenticación Wrangler en subshell no interactiva (`sh -c 'wrangler whoami'`).
+
+Opciones:
+  --set-account <ID>   Guarda el Account ID (32 hex) en ~/.config/cloudflare/account-id
+                       (chmod 600) y lo propaga a la sesión viva de systemd --user.
+  --login              Ejecuta `wrangler login` (OAuth en navegador), verifica con
+                       `sh -c 'wrangler whoami'` y recuerda los pasos de auth MCP/cf.
+  -h, --help           Muestra esta ayuda.
+
+Notas de seguridad:
+  - Nunca guardes Account ID ni API tokens en el repositorio de dotfiles.
+  - Al autorizar el MCP remoto (OAuth en AGY/Cursor/OpenCode), limita el
+    permiso a tu cuenta y empieza en solo lectura (Code Mode expone solo
+    search, execute y docs).
+  - En cada usuario/PC nueva:
+      1) rf-cloudflare-check --set-account <ACCOUNT_ID>
+      2) rf-cloudflare-check --login
+      3) cf auth login (opcional, si usas la CLI cf)
+      4) OAuth MCP: en AGY (/plugin -> cloudflare -> Sign in), en OpenCode
+         (`opencode mcp auth cloudflare`), y en Cursor al conectar el MCP.
+EOF
+}
+
+version_ge() {
+  printf '%s\n%s\n' "$2" "$1" | sort -V -C
+}
+
+cmd_set_account() {
+  local acct="${1:-}"
+  if [[ ! "$acct" =~ ^[0-9a-fA-F]{32}$ ]]; then
+    printf 'ERROR: Account ID inválido (se esperan exactamente 32 caracteres hexadecimales).\n' >&2
+    exit 1
+  fi
+  local norm="${acct,,}"
+  install -d -m 700 "$CF_DIR"
+  umask 077
+  printf '%s\n' "$norm" > "$ACCOUNT_FILE"
+  chmod 600 "$ACCOUNT_FILE"
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl --user set-environment "CLOUDFLARE_ACCOUNT_ID=$norm" 2>/dev/null || true
+  fi
+  printf 'Account ID guardado localmente en %s (permisos 0600, fuera de git).\n' "$ACCOUNT_FILE"
+}
+
+cmd_login() {
+  if ! command -v wrangler >/dev/null 2>&1; then
+    printf 'ERROR: wrangler no está en PATH.\n' >&2
+    exit 1
+  fi
+  wrangler login
+  sh -c 'wrangler whoami'
+  cat <<'EOF'
+
+Siguientes pasos de OAuth en esta PC/usuario (una sola vez):
+  - AGY:      reinicia agy y ejecuta /plugin -> cloudflare -> Sign in (o /mcp)
+  - OpenCode: opencode mcp auth cloudflare
+  - Cursor:   conecta el servidor MCP "cloudflare" desde Settings -> MCP
+  - cf CLI:   cf auth login (opcional)
+EOF
+}
+
+check_prereqs() {
+  printf '==> 1. Prerrequisitos\n'
+  if command -v node >/dev/null 2>&1; then
+    local node_v node_major
+    node_v="$(node -v 2>/dev/null || true)"
+    node_major="${node_v#v}"
+    node_major="${node_major%%.*}"
+    if [[ "$node_major" =~ ^[0-9]+$ ]] && (( node_major >= 20 )); then
+      ok "node $node_v (>= v20)"
+    else
+      err "node $node_v es demasiado viejo para Wrangler (requiere Node >= 20 LTS)"
+    fi
+  else
+    err "node no está en PATH"
+  fi
+
+  if command -v npm >/dev/null 2>&1; then
+    ok "npm $(npm -v 2>/dev/null || echo '?')"
+  else
+    err "npm no está en PATH"
+  fi
+
+  if command -v ldd >/dev/null 2>&1; then
+    local glibc_v
+    glibc_v="$(ldd --version 2>/dev/null | head -n 1 | grep -Eo '[0-9]+\.[0-9]+' | tail -n 1 || true)"
+    if [[ -n "$glibc_v" ]] && version_ge "$glibc_v" "2.35"; then
+      ok "glibc $glibc_v (>= 2.35)"
+    else
+      err "glibc ${glibc_v:-desconocida} no cumple >= 2.35"
+    fi
+  else
+    warn "ldd no disponible; no se pudo comprobar glibc"
+  fi
+
+  if command -v wrangler >/dev/null 2>&1; then
+    local wr_v
+    wr_v="$(wrangler --version 2>/dev/null | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)"
+    ok "wrangler ${wr_v:-instalado} ($(command -v wrangler))"
+  else
+    err "wrangler no está en PATH (en proyectos usa 'npm i -D wrangler@latest' o instala el paquete wrangler)"
+  fi
+
+  if command -v cf >/dev/null 2>&1; then
+    local cf_v
+    cf_v="$(cf --version 2>/dev/null | head -n 1 || true)"
+    ok "cf CLI ${cf_v:-instalada} ($(command -v cf))"
+  else
+    warn "cf CLI no está en PATH (se instala vía chezmoi apply en ~/.npm-global)"
+  fi
+}
+
+check_local_config() {
+  printf '==> 2. Configuración local (~/.config/cloudflare)\n'
+  local expected_acct=""
+  if [[ -f "$ACCOUNT_FILE" ]]; then
+    local mode
+    mode="$(stat -c %a "$ACCOUNT_FILE")"
+    expected_acct="$(tr -d '[:space:]' < "$ACCOUNT_FILE")"
+    if [[ "$mode" != "600" ]]; then
+      warn "$ACCOUNT_FILE tiene permisos $mode (recomendado: 600 -> chmod 600 $ACCOUNT_FILE)"
+    fi
+    if [[ "$expected_acct" =~ ^[0-9a-fA-F]{32}$ ]]; then
+      ok "account-id presente y con formato válido (${expected_acct:0:6}…${expected_acct: -4})"
+    else
+      err "$ACCOUNT_FILE no contiene un Account ID de 32 caracteres hexadecimales"
+      expected_acct=""
+    fi
+  else
+    warn "Falta $ACCOUNT_FILE (opcional; créalo con: rf-cloudflare-check --set-account <ACCOUNT_ID>)"
+  fi
+
+  if [[ -f "$TOKEN_FILE" ]]; then
+    local tmode
+    tmode="$(stat -c %a "$TOKEN_FILE")"
+    if [[ "$tmode" == "600" ]]; then
+      ok "api-token local presente con permisos 0600 (valor oculto)"
+    else
+      err "$TOKEN_FILE tiene permisos $tmode; ejecuta: chmod 600 $TOKEN_FILE"
+    fi
+  else
+    ok "sin api-token local (modo OAuth vía 'wrangler login')"
+  fi
+
+  if [[ -n "${CLOUDFLARE_ACCOUNT_ID:-}" ]]; then
+    ok "CLOUDFLARE_ACCOUNT_ID exportado en el entorno"
+  elif [[ -n "$expected_acct" ]]; then
+    warn "CLOUDFLARE_ACCOUNT_ID aún no está en esta shell (abre una shell nueva o re-ejecuta --set-account)"
+  fi
+
+  if [[ -n "${CLOUDFLARE_API_TOKEN:-}" ]]; then
+    ok "CLOUDFLARE_API_TOKEN exportado en el entorno (valor oculto)"
+  fi
+
+  CHECKED_ACCOUNT_ID="${CLOUDFLARE_ACCOUNT_ID:-$expected_acct}"
+}
+
+check_mcp_json() {
+  local label="$1" file="$2" jq_expr="$3"
+  if [[ ! -f "$file" ]]; then
+    err "$label: falta $file (ejecuta chezmoi apply)"
+    return
+  fi
+  if ! command -v jq >/dev/null 2>&1; then
+    warn "$label: falta jq para inspeccionar $file"
+    return
+  fi
+  if jq -e --arg name "$MCP_NAME" --arg url "$MCP_URL" "$jq_expr" "$file" >/dev/null 2>&1; then
+    ok "$label: $MCP_NAME -> $MCP_URL ($file)"
+  else
+    err "$label: $MCP_NAME no coincide con $MCP_URL en $file"
+  fi
+}
+
+check_mcps_and_skills() {
+  printf '==> 3. MCP y skills de Cloudflare (%s)\n' "$MCP_URL"
+
+  local agy_bin=""
+  if [[ -x "$HOME/.local/bin/agy" ]]; then
+    agy_bin="$HOME/.local/bin/agy"
+  elif [[ -x "$HOME/.local/share/mise/shims/agy" ]]; then
+    agy_bin="$HOME/.local/share/mise/shims/agy"
+  elif command -v agy >/dev/null 2>&1; then
+    agy_bin="$(command -v agy)"
+  fi
+
+  if [[ -n "$agy_bin" ]] && command -v jq >/dev/null 2>&1; then
+    if "$agy_bin" plugin list --json 2>/dev/null | jq -e '
+      (if type == "array" then .
+        elif type == "object" then (.plugins // [])
+        else [] end)
+      | any(.name == "cloudflare" and (.enabled // true) == true)
+    ' >/dev/null 2>&1; then
+      ok "AGY: plugin oficial cloudflare instalado (MCP + skills + reglas)"
+    else
+      err "AGY: falta plugin cloudflare (ejecuta chezmoi apply o: agy plugin install cloudflare@antigravity-plugins-partners)"
+    fi
+  else
+    warn "AGY: binario agy o jq no disponible para verificar plugin cloudflare"
+  fi
+
+  # shellcheck disable=SC2016
+  check_mcp_json "Cursor" "$HOME/.cursor/mcp.json" \
+    '.mcpServers[$name].url == $url'
+  # shellcheck disable=SC2016
+  check_mcp_json "OpenCode" "$HOME/.config/opencode/opencode.json" \
+    '.mcp.servers[$name].type == "remote" and .mcp.servers[$name].url == $url'
+
+  if [[ -f "$HOME/.agents/skills/cloudflare/SKILL.md" && -f "$HOME/.agents/skills/wrangler/SKILL.md" ]]; then
+    ok "Skills globales de Cloudflare disponibles en $HOME/.agents/skills/"
+  else
+    err "Faltan skills de Cloudflare en $HOME/.agents/skills/ (ejecuta chezmoi apply)"
+  fi
+}
+
+check_wrangler_auth() {
+  printf '==> 4. Autenticación Wrangler (subshell no interactiva de agentes/make)\n'
+  if ! command -v wrangler >/dev/null 2>&1; then
+    warn "wrangler ausente; se omite whoami"
+    return
+  fi
+  local out rc=0
+  out="$(sh -c 'wrangler whoami' 2>&1)" || rc=$?
+  if [[ "$rc" -ne 0 ]] || grep -Eqi 'not authenticated|You are not authenticated' <<<"$out"; then
+    warn "Wrangler sin sesión en subshell no interactiva. Ejecuta: rf-cloudflare-check --login"
+    return
+  fi
+  ok "sh -c 'wrangler whoami' autenticado (agentes y make deploy funcionarán)"
+  if [[ -n "${CHECKED_ACCOUNT_ID:-}" ]]; then
+    if grep -Fiq "$CHECKED_ACCOUNT_ID" <<<"$out"; then
+      ok "la sesión de Wrangler incluye la cuenta configurada (${CHECKED_ACCOUNT_ID:0:6}…${CHECKED_ACCOUNT_ID: -4})"
+    else
+      err "la sesión de Wrangler NO muestra la cuenta configurada en $ACCOUNT_FILE"
+    fi
+  fi
+}
+
+main() {
+  case "${1:-}" in
+    "")
+      CHECKED_ACCOUNT_ID=""
+      check_prereqs
+      check_local_config
+      check_mcps_and_skills
+      check_wrangler_auth
+      printf '\nResumen: %d OK, %d avisos, %d fallos.\n' "$PASS" "$WARN" "$FAIL"
+      [[ "$FAIL" -eq 0 ]]
+      ;;
+    --set-account)
+      shift
+      cmd_set_account "${1:-}"
+      ;;
+    --login)
+      cmd_login
+      ;;
+    -h|--help)
+      usage
+      ;;
+    *)
+      printf 'ERROR: opción desconocida: %s\n\n' "$1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+}
+
+main "$@"

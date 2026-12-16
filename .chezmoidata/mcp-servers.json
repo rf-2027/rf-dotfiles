@@ -1,0 +1,97 @@
+{
+  "groups": {
+    "personal-agents": ["niri", "niri-classic"]
+  },
+  "secret_dirs": [
+    {
+      "group": "personal-agents",
+      "dir": ".config/honcho",
+      "files": ["api-key"]
+    },
+    {
+      "group": "personal-agents",
+      "dir": ".config/cloudflare",
+      "files": ["account-id", "api-token"]
+    }
+  ],
+  "clients": {
+    "agy": {
+      "format": "json",
+      "path": ".gemini/config/mcp_config.json",
+      "container_path": ["mcpServers"],
+      "dialect": "agy"
+    },
+    "grok": {
+      "format": "toml",
+      "path": ".grok/config.toml",
+      "table_prefix": "mcp_servers",
+      "dialect": "grok"
+    },
+    "cursor": {
+      "format": "json",
+      "path": ".cursor/mcp.json",
+      "container_path": ["mcpServers"],
+      "dialect": "cursor"
+    },
+    "opencode": {
+      "format": "json",
+      "path": ".config/opencode/opencode.json",
+      "container_path": ["mcp", "servers"],
+      "dialect": "opencode"
+    }
+  },
+  "servers": {
+    "openboard": {
+      "scope": "all",
+      "transport": "stdio",
+      "command": "kaku-board",
+      "args": ["mcp"],
+      "env": {
+        "OPENBOARD_STORE": "/z/kaku-board/OpenBoard.sqlite"
+      },
+      "clients": ["agy", "grok", "cursor", "opencode"]
+    },
+    "tinyfish": {
+      "group": "personal-agents",
+      "transport": "http",
+      "url": "https://agent.tinyfish.ai/mcp",
+      "clients": ["agy", "grok"]
+    },
+    "ticktick": {
+      "group": "personal-agents",
+      "transport": "http",
+      "url": "https://mcp.ticktick.com",
+      "clients": ["agy", "grok"]
+    },
+    "honcho": {
+      "group": "personal-agents",
+      "transport": "http",
+      "url": "https://mcp.honcho.dev",
+      "headers": {
+        "X-Honcho-Workspace-ID": "UNICA"
+      },
+      "bearer_token_file": ".config/honcho/api-key",
+      "client_headers": {
+        "agy": {
+          "X-Honcho-Plugin": "antigravity"
+        },
+        "grok": {
+          "X-Honcho-Plugin": "grok"
+        },
+        "cursor": {
+          "X-Honcho-Plugin": "cursor"
+        },
+        "opencode": {
+          "X-Honcho-Plugin": "opencode"
+        }
+      },
+      "clients": ["agy", "grok"]
+    },
+    "cloudflare": {
+      "group": "personal-agents",
+      "transport": "http",
+      "url": "https://mcp.cloudflare.com/mcp",
+      "clients": ["cursor", "opencode"]
+    }
+  }
+}

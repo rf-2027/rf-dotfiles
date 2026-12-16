@@ -8,3 +8,15 @@ export OPENBOARD_STORE=/z/kaku-board/OpenBoard.sqlite
 
 # Navegador por defecto (Google Chrome estable). Coincide con Exec= de google-chrome.desktop.
 export BROWSER=google-chrome-stable
+
+# Cloudflare local config (nunca versionado en git; archivos 0600 en ~/.config/cloudflare/)
+if [ -r "$HOME/.config/cloudflare/account-id" ]; then
+  _rf_cf_acct="$(tr -d '[:space:]' < "$HOME/.config/cloudflare/account-id")"
+  [ -n "$_rf_cf_acct" ] && export CLOUDFLARE_ACCOUNT_ID="$_rf_cf_acct"
+  unset _rf_cf_acct
+fi
+if [ -r "$HOME/.config/cloudflare/api-token" ]; then
+  _rf_cf_tok="$(tr -d '[:space:]' < "$HOME/.config/cloudflare/api-token")"
+  [ -n "$_rf_cf_tok" ] && export CLOUDFLARE_API_TOKEN="$_rf_cf_tok"
+  unset _rf_cf_tok
+fi

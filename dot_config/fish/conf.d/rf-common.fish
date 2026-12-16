@@ -59,9 +59,21 @@ if status is-interactive
     command -q try; and env SHELL=fish try init /zt | source
 end
 
-# 5. API Key de Cursor (si existe localmente)
+# 5. API Key de Cursor y configuración local de Cloudflare (si existen localmente; nunca en git)
 if test -r $HOME/.config/cursor/api-key
     set -gx CURSOR_API_KEY (string trim < $HOME/.config/cursor/api-key)
+end
+if test -r $HOME/.config/cloudflare/account-id
+    set -l _rf_cf_acct (string trim < $HOME/.config/cloudflare/account-id)
+    if test -n "$_rf_cf_acct"
+        set -gx CLOUDFLARE_ACCOUNT_ID $_rf_cf_acct
+    end
+end
+if test -r $HOME/.config/cloudflare/api-token
+    set -l _rf_cf_tok (string trim < $HOME/.config/cloudflare/api-token)
+    if test -n "$_rf_cf_tok"
+        set -gx CLOUDFLARE_API_TOKEN $_rf_cf_tok
+    end
 end
 
 # 6. Helpers de polaridad de terminal por sesión (contrato RF_TERM_THEME)
