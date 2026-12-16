@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Instala y habilita el servicio y timer systemd de usuario `rf-repos-sync`
-# para clonar y mantener actualizados de forma segura los repositorios GitHub
-# en /z-home-repos/{.bare,repos} usando ravn-wt (inspirado en forkhub).
+# delegando toda la lógica de clonado, prune y fast-forward a `ravn-wt sync --github`.
 # Funciona tanto con bus systemd --user activo como en modo headless (sudo -u <user> -H).
-# rf-repos-sync hash: {{ include "dot_local/bin/executable_rf-repos-sync" | sha256sum }}
+# ravn-wt sync.conf hash: {{ include "dot_config/ravn-wt/sync.conf" | sha256sum }}
 set -euo pipefail
 
 {{- if or (eq .chezmoi.username "guest") (eq .chezmoi.username "sandbox") }}
@@ -11,11 +10,14 @@ exit 0
 {{- else }}
 
 TARGET_HOME="${RF_REPOS_SYNC_HOME:-{{ .chezmoi.homeDir }}}"
-BIN_PATH="${RF_REPOS_SYNC_BIN:-$TARGET_HOME/.local/bin/rf-repos-sync}"
+WT_BIN="${RF_REPOS_SYNC_WT_BIN:-/usr/bin/ravn-wt}"
 UNIT_DIR="${RF_REPOS_SYNC_UNIT_DIR:-$TARGET_HOME/.config/systemd/user}"
 SYSTEMCTL_BIN="${RF_REPOS_SYNC_SYSTEMCTL:-systemctl}"
 
-echo "==> [chezmoi] Configurando sincronización de repositorios GitHub (rf-repos-sync) para {{ .chezmoi.username }}..."
+echo "==> [chezmoi] Configurando sincronización de repositorios GitHub (ravn-wt sync --github) para {{ .chezmoi.username }}..."
+
+# Retirar el wrapper heredado si existía de versiones previas
+rm -f "$TARGET_HOME/.local/bin/rf-repos-sync"
 
 install_unit() {
   local dest="$UNIT_DIR/$1" content="$2"
@@ -31,7 +33,7 @@ service_content="$(cat <<EOF
 Description=Sincronización segura de repositorios GitHub en /z-home-repos (ravn-wt)
 After=network-online.target
 Wants=network-online.target
-ConditionPathExists=$BIN_PATH
+ConditionPathExists=$WT_BIN
 ConditionPathIsDirectory=/z-home-repos
 
 [Service]
@@ -40,7 +42,7 @@ Nice=15
 IOSchedulingClass=idle
 TimeoutStartSec=45min
 Environment=PATH=$TARGET_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=$BIN_PATH --from-systemd
+ExecStart=$WT_BIN sync --github --from-systemd
 EOF
 )"
 
@@ -69,7 +71,7 @@ if command -v "$SYSTEMCTL_BIN" >/dev/null 2>&1 && "$SYSTEMCTL_BIN" --user daemon
      ! "$SYSTEMCTL_BIN" --user is-active --quiet rf-repos-sync.timer 2>/dev/null; then
     "$SYSTEMCTL_BIN" --user enable --now rf-repos-sync.timer >/dev/null 2>&1 || true
   fi
-  if [[ "${RF_REPOS_SYNC_NO_START:-0}" != "1" && -x "$BIN_PATH" && -d /z-home-repos && -w /z-home-repos ]]; then
+  if [[ "${RF_REPOS_SYNC_NO_START:-0}" != "1" && -x "$WT_BIN" && -d /z-home-repos && -w /z-home-repos ]]; then
     "$SYSTEMCTL_BIN" --user start --no-block rf-repos-sync.service >/dev/null 2>&1 || true
     echo "==> [chezmoi] rf-repos-sync.timer activo y sincronización disparada en segundo plano (--no-block)."
   else
