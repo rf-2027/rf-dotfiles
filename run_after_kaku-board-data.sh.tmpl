@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# run_after_kaku-board-data.sh.tmpl
+# Garantiza que la base de datos compartida de KakuBoard (/z/kaku-board/OpenBoard.sqlite)
+# esté instalada tras la instalación de los paquetes `openboard` y `kaku-board`.
+#
+# - Corre en fase `after`, después de `run_onchange_before_01-install-packages.sh.tmpl`
+#   (que instala `openboard`, `kaku-board`, `ravn-git-bare-clone`, `sqlite` y `acl`) y
+#   de `run_onchange_after_install-repos-sync.sh.tmpl` (que configura `safe.directory`
+#   para `/z-home-repos` y dispara `rf-repos-sync`).
+# - Idempotente: si el store SQLite ya existe y no está vacío, sale con 0 sin pisar
+#   cambios locales ni bloquear por procesos `kaku-board` abiertos.
+# - Si el repositorio `robert-flo/kaku-board-data` todavía no existe en
+#   `/z-home-repos/repos/kaku-board-data/main`, lo clona con `ravn-wt clone`.
+# - Ejecuta `make -C <repo> instalar` para reconstruir la DB en modo WAL, permisos
+#   `wheel`/ACLs y verificar `kaku-board projects`.
+# ==============================================================================
+set -euo pipefail
+
+{{- if or (eq .chezmoi.username "guest") (eq .chezmoi.username "sandbox") }}
+exit 0
+{{- else }}
+
+STORE="${KAKU_BOARD_STORE:-/z/kaku-board/OpenBoard.sqlite}"
+REPO_SLUG="${KAKU_BOARD_DATA_REPO:-robert-flo/kaku-board-data}"
+WORKTREES_HOME="${KAKU_BOARD_WORKTREES_HOME:-/z-home-repos/repos}"
+BARE_HOME_OVERRIDE="${KAKU_BOARD_BARE_HOME:-}"
+REPO_DIR="${KAKU_BOARD_DATA_DIR:-$WORKTREES_HOME/kaku-board-data/main}"
+FALLBACK_DIR="${KAKU_BOARD_DATA_FALLBACK_DIR:-/z/kaku-board-sync}"
+WT_BIN="${KAKU_BOARD_WT_BIN:-ravn-wt}"
+MAKE_BIN="${KAKU_BOARD_MAKE_BIN:-make}"
+KAKU_BIN="${KAKU_BOARD_BIN:-kaku-board}"
+OPENBOARD_BIN="${KAKU_BOARD_OPENBOARD_BIN:-openboard}"
+SQLITE_BIN="${KAKU_BOARD_SQLITE_BIN:-sqlite3}"
+
+fail_or_warn() {
+  local msg="$1"
+  if [[ "${RF_APPLY_FULL:-0}" == "1" ]]; then
+    echo "==> [chezmoi] ERROR: $msg" >&2
+    exit 1
+  fi
+  echo "==> [chezmoi] Aviso: $msg" >&2
+  exit 0
+}
+
+# 1. Idempotencia: si la base ya existe y no está vacía, no pisar cambios locales
+if [[ -s "$STORE" ]]; then
+  echo "==> [chezmoi] Base de datos kaku-board ya instalada en $STORE; omitiendo bootstrap."
+  exit 0
+fi
+
+# 2. Verificar que los paquetes requeridos (openboard, kaku-board, sqlite, make) están instalados
+missing_tools=()
+for tool in "$KAKU_BIN" "$OPENBOARD_BIN" "$SQLITE_BIN" "$MAKE_BIN"; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    missing_tools+=("$tool")
+  fi
+done
+if (( ${#missing_tools[@]} > 0 )); then
+  fail_or_warn "faltan herramientas para kaku-board-data (${missing_tools[*]}). Instala primero los paquetes openboard, kaku-board, sqlite y make."
+fi
+
+# 3. Verificar permisos de escritura sobre el directorio destino del store
+store_dir="$(dirname "$STORE")"
+check_dir="$store_dir"
+while [[ ! -e "$check_dir" && "$check_dir" != "/" ]]; do
+  check_dir="$(dirname "$check_dir")"
+done
+if [[ ! -w "$check_dir" ]]; then
+  fail_or_warn "sin permisos de escritura en $check_dir para crear $STORE."
+fi
+
+# 4. Localizar el worktree de kaku-board-data o clonarlo con ravn-wt si todavía no existe
+resolve_repo_dir() {
+  if [[ -f "$REPO_DIR/Makefile" && -s "$REPO_DIR/board.sql" ]]; then
+    printf '%s\n' "$REPO_DIR"
+    return 0
+  fi
+  if [[ -n "$FALLBACK_DIR" && -f "$FALLBACK_DIR/Makefile" && -s "$FALLBACK_DIR/board.sql" ]]; then
+    printf '%s\n' "$FALLBACK_DIR"
+    return 0
+  fi
+  return 1
+}
+
+target_repo_dir=""
+if ! target_repo_dir="$(resolve_repo_dir)"; then
+  if ! command -v "$WT_BIN" >/dev/null 2>&1; then
+    fail_or_warn "no existe $REPO_DIR y '$WT_BIN' no está en PATH para clonar $REPO_SLUG."
+  fi
+
+  echo "==> [chezmoi] Repositorio kaku-board-data no encontrado; clonando $REPO_SLUG con $WT_BIN..."
+  clone_cmd=("$WT_BIN" clone)
+  if [[ -n "$BARE_HOME_OVERRIDE" ]]; then
+    clone_cmd+=(-b "$BARE_HOME_OVERRIDE")
+  fi
+  if [[ -n "${KAKU_BOARD_WORKTREES_HOME:-}" ]]; then
+    clone_cmd+=(-w "$WORKTREES_HOME")
+  fi
+  clone_cmd+=("$REPO_SLUG")
+
+  if ! "${clone_cmd[@]}"; then
+    fail_or_warn "falló '$WT_BIN clone $REPO_SLUG' (verifica red/SSH o clona manualmente)."
+  fi
+
+  if ! target_repo_dir="$(resolve_repo_dir)"; then
+    fail_or_warn "tras clonar $REPO_SLUG no se encontró Makefile y board.sql en $REPO_DIR."
+  fi
+fi
+
+# 5. Ejecutar make instalar del repositorio kaku-board-data
+echo "==> [chezmoi] Instalando base de datos kaku-board desde $target_repo_dir -> $STORE..."
+make_args=(
+  -C "$target_repo_dir"
+  instalar
+  "STORE=$STORE"
+  "SQLITE3=$SQLITE_BIN"
+)
+if [[ -n "${KAKU_BOARD_SKIP_PERMS:-}" ]]; then
+  make_args+=("SKIP_PERMS=$KAKU_BOARD_SKIP_PERMS")
+fi
+
+if ! "$MAKE_BIN" "${make_args[@]}"; then
+  fail_or_warn "falló 'make -C $target_repo_dir instalar STORE=$STORE'."
+fi
+{{- end }}
