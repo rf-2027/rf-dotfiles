@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Instala y habilita el servicio y timer systemd de usuario `rf-repos-sync`
-# delegando toda la lógica de clonado, prune y fast-forward a `ravn-wt sync --github`.
+# delegando toda la lógica de clonado, prune, caché pushed_at, migración O(1)
+# por ravn.githubId, cooldown multiusuario y fast-forward a `ravn-wt sync --github`,
+# y garantiza `safe.directory` para `/z-home-repos` en `/etc/gitconfig`.
 # Funciona tanto con bus systemd --user activo como en modo headless (sudo -u <user> -H).
 # ravn-wt sync.conf hash: {{ include "dot_config/ravn-wt/sync.conf" | sha256sum }}
 set -euo pipefail
@@ -13,11 +15,53 @@ TARGET_HOME="${RF_REPOS_SYNC_HOME:-{{ .chezmoi.homeDir }}}"
 WT_BIN="${RF_REPOS_SYNC_WT_BIN:-/usr/bin/ravn-wt}"
 UNIT_DIR="${RF_REPOS_SYNC_UNIT_DIR:-$TARGET_HOME/.config/systemd/user}"
 SYSTEMCTL_BIN="${RF_REPOS_SYNC_SYSTEMCTL:-systemctl}"
+ETC_GITCONFIG="${RF_REPOS_SYNC_ETC_GITCONFIG:-/etc/gitconfig}"
 
 echo "==> [chezmoi] Configurando sincronización de repositorios GitHub (ravn-wt sync --github) para {{ .chezmoi.username }}..."
 
 # Retirar el wrapper heredado si existía de versiones previas
 rm -f "$TARGET_HOME/.local/bin/rf-repos-sync"
+
+# Garantizar safe.directory para /z-home-repos en /etc/gitconfig (multiusuario)
+ensure_safe_directory_global() {
+  local cfg="$ETC_GITCONFIG"
+  local -a needed=("/z-home-repos" "/z-home-repos/*")
+  local -a missing=()
+  local dir existing
+
+  existing="$(git config --file "$cfg" --get-all safe.directory 2>/dev/null || true)"
+  for dir in "${needed[@]}"; do
+    if ! grep -Fxq "$dir" <<<"$existing"; then
+      missing+=("$dir")
+    fi
+  done
+  (( ${#missing[@]} == 0 )) && return 0
+
+  if [[ -w "$cfg" || ( ! -e "$cfg" && -w "$(dirname "$cfg")" ) ]]; then
+    for dir in "${missing[@]}"; do
+      git config --file "$cfg" --add safe.directory "$dir"
+    done
+    return 0
+  fi
+
+  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+    for dir in "${missing[@]}"; do
+      sudo git config --file "$cfg" --add safe.directory "$dir"
+    done
+    return 0
+  fi
+
+  if [[ "${RF_APPLY_FULL:-0}" == "1" ]]; then
+    echo "==> [chezmoi] ERROR: sin sudo para agregar safe.directory (/z-home-repos) en $cfg" >&2
+    return 1
+  fi
+  echo "==> [chezmoi] Aviso: sin sudo para agregar safe.directory (/z-home-repos) en $cfg; omitido."
+  return 0
+}
+
+if command -v git >/dev/null 2>&1; then
+  ensure_safe_directory_global
+fi
 
 install_unit() {
   local dest="$UNIT_DIR/$1" content="$2"

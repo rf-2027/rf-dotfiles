@@ -23,14 +23,21 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 : > "$WORK/chezmoi.toml"
 
-# --- 1. Config declarativa, sintaxis, ShellCheck y cero /home/<user> ---
+# --- 1. Config declarativa, sintaxis, ShellCheck, safe.directory y cero /home/<user> ---
 check_conf() {
   [[ -f "$CONF" ]] &&
     grep -Eq '^JOBS=[1-9][0-9]*$' "$CONF" &&
+    grep -Eq '^COOLDOWN_MINUTES=[0-9]+$' "$CONF" &&
+    grep -Eq '^FULL_SWEEP_DAYS=[0-9]+$' "$CONF" &&
     grep -Eq '^SYSTEMD_UNIT=rf-repos-sync$' "$CONF" &&
     [[ -z "$(grep -F '/home/' "$CONF" "$HOOK" || true)" ]]
 }
-check "sync.conf declarativo y sin rutas /home/<user>" check_conf
+check "sync.conf declarativo (jobs/cooldown/sweep) y sin rutas /home/<user>" check_conf
+
+check_git_safe_dir_template() {
+  grep -Eq '^[[:space:]]*directory[[:space:]]*=[[:space:]]*\*$' "$REPO_ROOT/dot_config/git/config.tmpl"
+}
+check "dot_config/git/config.tmpl cubre safe.directory para todos los perfiles" check_git_safe_dir_template
 
 chezmoi execute-template --source="$REPO_ROOT" < "$HOOK" > "$WORK/hook.sh"
 check_hook_lint() {
@@ -90,30 +97,39 @@ EOF
 chmod +x "$WORK/fakebin/systemctl"
 
 RF_REPOS_SYNC_HOME="$SB_HOME" \
+RF_REPOS_SYNC_ETC_GITCONFIG="$WORK/etc-gitconfig" \
 RF_REPOS_SYNC_SYSTEMCTL="/nonexistent/systemctl" \
   bash "$WORK/hook.sh" >/dev/null
 
 check_hook_headless() {
+  local safe_dirs
+  safe_dirs="$(git config --file "$WORK/etc-gitconfig" --get-all safe.directory 2>/dev/null || true)"
   [[ ! -e "$SB_HOME/.local/bin/rf-repos-sync" ]] &&
+    grep -Fxq "/z-home-repos" <<<"$safe_dirs" &&
+    grep -Fxq "/z-home-repos/*" <<<"$safe_dirs" &&
     [[ -f "$SB_HOME/.config/systemd/user/rf-repos-sync.service" ]] &&
     grep -q 'ExecStart=/usr/bin/ravn-wt sync --github --from-systemd' "$SB_HOME/.config/systemd/user/rf-repos-sync.service" &&
     [[ -f "$SB_HOME/.config/systemd/user/rf-repos-sync.timer" ]] &&
     [[ -L "$SB_HOME/.config/systemd/user/timers.target.wants/rf-repos-sync.timer" ]] &&
     grep -q '^OnStartupSec=30s$' "$SB_HOME/.config/systemd/user/rf-repos-sync.timer"
 }
-check "hook headless instala unidades delegadas a ravn-wt y retira wrapper heredado" check_hook_headless
+check "hook headless instala unidades, safe.directory (/z-home-repos) y retira wrapper heredado" check_hook_headless
 
 : > "$WORK/systemctl.log"
 FAKE_SYSTEMCTL_LOG="$WORK/systemctl.log" \
 RF_REPOS_SYNC_HOME="$SB_HOME" \
+RF_REPOS_SYNC_ETC_GITCONFIG="$WORK/etc-gitconfig" \
 RF_REPOS_SYNC_SYSTEMCTL="$WORK/fakebin/systemctl" \
   bash "$WORK/hook.sh" >/dev/null
 
 check_hook_active_bus() {
-  grep -q -- '--user daemon-reload' "$WORK/systemctl.log" &&
+  local count_root
+  count_root="$(git config --file "$WORK/etc-gitconfig" --get-all safe.directory | grep -Fxc "/z-home-repos")"
+  [[ "$count_root" -eq 1 ]] &&
+    grep -q -- '--user daemon-reload' "$WORK/systemctl.log" &&
     grep -q -- '--user start --no-block rf-repos-sync.service' "$WORK/systemctl.log"
 }
-check "hook con bus activo habilita timer y dispara start --no-block" check_hook_active_bus
+check "hook con bus activo es idempotente en safe.directory y dispara start --no-block" check_hook_active_bus
 
 # --- 4. Integración real con `ravn-wt sync --github --config` (si >= 0.4.0) ---
 REMOTE_DIR="$WORK/remotes/demo.git"
