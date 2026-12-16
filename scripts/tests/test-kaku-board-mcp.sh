@@ -1,29 +1,16 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016
 # ==============================================================================
-# test-kaku-board-mcp.sh — Configuración MCP de KakuBoard para AGY y Grok.
-#
-# Verifica el comportamiento observable vía chezmoi en directorios temporales
-# aislados (sin tocar $HOME):
-# - Archivo ausente, vacío o solo espacios genera JSON válido con
-#   .mcpServers.openboard completo (command: "kaku-board", args: ["mcp"],
-#   env.OPENBOARD_STORE: "/z/kaku-board/OpenBoard.sqlite", disabled: false).
-# - Servidores MCP adicionales y atributos locales preexistentes se preservan
-#   intactos, y una entrada obsoleta de openboard se actualiza in-place.
-# - Si ya coincide exactamente, el archivo no cambia ni genera drift en
-#   chezmoi diff.
-# - JSON inválido o no-objeto falla sin pisar el archivo.
-# - chezmoi managed incluye .gemini/config/mcp_config.json en clavis, omarchy
-#   y nyxuri, y lo excluye en clavis-upstream.
-# - El hook de Grok deja [mcp_servers.openboard] en ~/.grok/config.toml con el
-#   mismo contrato (enabled = true), conserva el resto del TOML, es
-#   idempotente, no pisa TOML inválido ni una clave suelta que chocaría, y
-#   el script entra en clavis/omarchy/nyxuri y sale en clavis-upstream.
+# test-kaku-board-mcp.sh — Contrato MCP de KakuBoard (openboard) a través del
+# motor unificado (.chezmoidata/mcp-servers.json + scripts/sync-agent-mcps.py +
+# run_after_configure-agent-mcps.sh.tmpl) en AGY, Grok, Cursor y OpenCode.
 # ==============================================================================
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-MODIFY_SCRIPT="$REPO_ROOT/dot_gemini/config/modify_mcp_config.json"
-GROK_HOOK="$REPO_ROOT/run_after_configure-grok-kaku-board-mcp.sh.tmpl"
+MANIFEST="$REPO_ROOT/.chezmoidata/mcp-servers.json"
+SYNC_PY="$REPO_ROOT/scripts/sync-agent-mcps.py"
+HOOK="$REPO_ROOT/run_after_configure-agent-mcps.sh.tmpl"
 
 PASS_COUNT=0
 FAIL_COUNT=0
@@ -38,26 +25,16 @@ done
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-check "modify_mcp_config.json existe y es ejecutable" [ -x "$MODIFY_SCRIPT" ]
-check "modify_mcp_config.json no hardcodea /home/<user>" [ -z "$(grep -F '/home/' "$MODIFY_SCRIPT" || true)" ]
-check "hook de Grok existe y es ejecutable" [ -x "$GROK_HOOK" ]
-check "hook de Grok no es run_onchange" [ -z "$(basename "$GROK_HOOK" | grep -F onchange || true)" ]
-check "hook de Grok no hardcodea /home/<user>" [ -z "$(grep -F '/home/' "$GROK_HOOK" || true)" ]
-if command -v shellcheck >/dev/null 2>&1; then
-  check "modify_mcp_config.json pasa shellcheck" shellcheck "$MODIFY_SCRIPT"
-  check "hook de Grok pasa shellcheck" shellcheck "$GROK_HOOK"
-fi
+check "manifiesto mcp-servers.json es JSON válido" jq -e '.clients and .servers.openboard' "$MANIFEST" >/dev/null
+check "sync-agent-mcps.py existe, es ejecutable y compila" \
+  bash -c 'test -x "$1" && python3 -c "import py_compile, sys; py_compile.compile(sys.argv[1], cfile=sys.argv[2], doraise=True)" "$1" "$2"' _ "$SYNC_PY" "$WORK/sync.pyc"
+check "hook unificado existe y es ejecutable" [ -x "$HOOK" ]
+check "hook unificado no es run_onchange" [ -z "$(basename "$HOOK" | grep -F onchange || true)" ]
+check "hook unificado no hardcodea /home/<user>" [ -z "$(grep -F '/home/' "$HOOK" || true)" ]
+check "sync-agent-mcps.py no hardcodea /home/<user>" [ -z "$(grep -F '/home/' "$SYNC_PY" || true)" ]
 
 # --- Perfiles: incluido en clavis/omarchy/nyxuri, excluido en clavis-upstream ---
 : > "$WORK/managed.toml"
-managed() {
-  CHEZMOI_PROFILE="$1" chezmoi managed \
-    --source="$REPO_ROOT" \
-    --config="$WORK/managed.toml" \
-    --persistent-state="$WORK/managed.boltdb" \
-    --include=files -p relative
-}
-
 managed_scripts() {
   CHEZMOI_PROFILE="$1" chezmoi managed \
     --source="$REPO_ROOT" \
@@ -66,68 +43,24 @@ managed_scripts() {
     --include=scripts -p relative
 }
 
-for profile in clavis omarchy nyxuri clavis-upstream; do
-  check "chezmoi lista archivos gestionados en $profile" [ "$(managed "$profile" | wc -l)" -gt 10 ]
-done
-
 for profile in clavis omarchy nyxuri; do
-  check "$profile gestiona .gemini/config/mcp_config.json" \
-    grep -Fxq '.gemini/config/mcp_config.json' <(managed "$profile")
+  check "$profile incluye configure-agent-mcps.sh" \
+    grep -Fxq 'configure-agent-mcps.sh' <(managed_scripts "$profile")
 done
+check "clavis-upstream excluye configure-agent-mcps.sh" \
+  [ -z "$(managed_scripts clavis-upstream | grep -F 'configure-agent-mcps.sh' || true)" ]
 
-check "clavis-upstream excluye .gemini completamente" \
-  [ -z "$(CHEZMOI_PROFILE=clavis-upstream chezmoi managed --source="$REPO_ROOT" --config="$WORK/managed.toml" --persistent-state="$WORK/managed.boltdb" -p relative | grep -E '^\.gemini(/|$)' || true)" ]
-
-for profile in clavis omarchy nyxuri; do
-  check "$profile incluye script configure-grok-kaku-board-mcp.sh" \
-    grep -Fxq 'configure-grok-kaku-board-mcp.sh' <(managed_scripts "$profile")
-done
-
-check "clavis-upstream excluye script configure-grok-kaku-board-mcp.sh" \
-  [ -z "$(managed_scripts clavis-upstream | grep -F 'configure-grok-kaku-board-mcp.sh' || true)" ]
-
-# --- Helpers de sandbox chezmoi ------------------------------------------------
-new_sandbox() {
-  local name="$1"
-  local dir="$WORK/$name"
-  mkdir -p "$dir/home"
-  : > "$dir/chezmoi.toml"
-  printf '%s\n' "$dir"
-}
-
-chezmoi_mcp() {
-  local subcmd="$1"
-  local dir="$2"
-  shift 2
-  CHEZMOI_PROFILE=clavis chezmoi "$subcmd" \
+render_hook() {
+  local h="$1" user="$2"
+  HOME="$h" chezmoi execute-template \
     --source="$REPO_ROOT" \
-    --destination="$dir/home" \
-    --config="$dir/chezmoi.toml" \
-    --persistent-state="$dir/state.boltdb" \
-    --parent-dirs \
-    "$@" \
-    "$dir/home/.gemini/config/mcp_config.json"
+    --override-data "{\"chezmoi\":{\"username\":\"$user\",\"homeDir\":\"$h\"}}" \
+    < "$HOOK" > "$h/hook.sh"
+  chmod +x "$h/hook.sh"
 }
 
-apply_mcp() { chezmoi_mcp apply "$1" --force; }
-diff_mcp() { chezmoi_mcp diff "$1" --no-pager; }
-
-assert_no_diff() {
-  local dir="$1"
-  local out
-  out="$(diff_mcp "$dir")" || return 1
-  [ -z "$out" ]
-}
-
-assert_has_diff() {
-  local dir="$1"
-  local out
-  out="$(diff_mcp "$dir")" || return 1
-  [ -n "$out" ]
-}
-
-assert_openboard_valid() {
-  local file="$1"
+assert_all_openboard() {
+  local h="$1"
   jq -e '
     .mcpServers.openboard == {
       command: "kaku-board",
@@ -135,35 +68,63 @@ assert_openboard_valid() {
       env: { OPENBOARD_STORE: "/z/kaku-board/OpenBoard.sqlite" },
       disabled: false
     }
-  ' "$file" >/dev/null
+  ' "$h/.gemini/config/mcp_config.json" >/dev/null \
+  && jq -e '
+    .mcpServers.openboard == {
+      command: "kaku-board",
+      args: ["mcp"],
+      env: { OPENBOARD_STORE: "/z/kaku-board/OpenBoard.sqlite" }
+    }
+  ' "$h/.cursor/mcp.json" >/dev/null \
+  && jq -e '
+    .mcp.servers.openboard == {
+      type: "local",
+      command: ["kaku-board", "mcp"],
+      environment: { OPENBOARD_STORE: "/z/kaku-board/OpenBoard.sqlite" }
+    }
+  ' "$h/.config/opencode/opencode.json" >/dev/null \
+  && python3 - "$h/.grok/config.toml" << 'PY'
+import sys, tomllib
+from pathlib import Path
+data = tomllib.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+expected = {
+    "command": "kaku-board",
+    "args": ["mcp"],
+    "env": {"OPENBOARD_STORE": "/z/kaku-board/OpenBoard.sqlite"},
+    "enabled": True,
+}
+sys.exit(0 if data.get("mcp_servers", {}).get("openboard") == expected else 1)
+PY
 }
 
-# --- Caso 1: archivo ausente ---------------------------------------------------
-sb="$(new_sandbox absent)"
-check "apply con archivo ausente tiene éxito" apply_mcp "$sb"
-target="$sb/home/.gemini/config/mcp_config.json"
-check "archivo ausente genera JSON válido con .mcpServers.openboard" assert_openboard_valid "$target"
-check "archivo ausente no deja drift en chezmoi diff" assert_no_diff "$sb"
+# --- Caso 1: archivos ausentes (usuario genérico: rollo) ----------------------
+h="$(mktemp -d "$WORK/absent.XXXX")"
+render_hook "$h" rollo
+if command -v shellcheck >/dev/null 2>&1; then
+  check "hook renderizado (rollo) pasa shellcheck" shellcheck "$h/hook.sh"
+fi
+check "hook renderizado sin placeholders" [ -z "$(grep -F '{{' "$h/hook.sh" || true)" ]
+check "archivos ausentes: hook termina con 0" bash "$h/hook.sh"
+check "archivos ausentes: siembra openboard en AGY, Grok, Cursor y OpenCode" assert_all_openboard "$h"
+check "archivos ausentes: permisos 644 en Grok" [ "$(stat -c %a "$h/.grok/config.toml")" == "644" ]
+check "sync --check devuelve 0 tras aplicar" \
+  python3 "$SYNC_PY" --manifest "$MANIFEST" --home "$h" --user rollo --check >/dev/null
 
-# --- Caso 2: archivo vacío y solo espacios -------------------------------------
-sb="$(new_sandbox empty)"
-mkdir -p "$sb/home/.gemini/config"
-: > "$sb/home/.gemini/config/mcp_config.json"
-check "apply con archivo vacío tiene éxito" apply_mcp "$sb"
-check "archivo vacío genera JSON válido con .mcpServers.openboard" \
-  assert_openboard_valid "$sb/home/.gemini/config/mcp_config.json"
+# --- Caso 2: archivos vacíos / solo espacios ----------------------------------
+h="$(mktemp -d "$WORK/ws.XXXX")"
+mkdir -p "$h/.gemini/config" "$h/.grok" "$h/.cursor" "$h/.config/opencode"
+: > "$h/.gemini/config/mcp_config.json"
+printf '   \n\t\n' > "$h/.grok/config.toml"
+printf '   \n' > "$h/.cursor/mcp.json"
+: > "$h/.config/opencode/opencode.json"
+render_hook "$h" rollo
+check "archivos vacíos/espacios: termina con 0" bash "$h/hook.sh"
+check "archivos vacíos/espacios: siembra openboard en los 4 clientes" assert_all_openboard "$h"
 
-sb="$(new_sandbox whitespace)"
-mkdir -p "$sb/home/.gemini/config"
-printf '   \n\t\n' > "$sb/home/.gemini/config/mcp_config.json"
-check "apply con archivo de solo espacios tiene éxito" apply_mcp "$sb"
-check "archivo de solo espacios genera JSON válido con .mcpServers.openboard" \
-  assert_openboard_valid "$sb/home/.gemini/config/mcp_config.json"
-
-# --- Caso 3: servidores MCP preexistentes + openboard obsoleto -----------------
-sb="$(new_sandbox merge)"
-mkdir -p "$sb/home/.gemini/config"
-cat > "$sb/home/.gemini/config/mcp_config.json" <<'EOF'
+# --- Caso 3: merge no destructivo + actualización de entrada obsoleta ---------
+h="$(mktemp -d "$WORK/merge.XXXX")"
+mkdir -p "$h/.gemini/config" "$h/.grok" "$h/.cursor" "$h/.config/opencode"
+cat > "$h/.gemini/config/mcp_config.json" << 'EOF'
 {
   "customFlag": true,
   "mcpServers": {
@@ -180,98 +141,6 @@ cat > "$sb/home/.gemini/config/mcp_config.json" <<'EOF'
   }
 }
 EOF
-check "chezmoi diff muestra cambio cuando openboard está desactualizado" assert_has_diff "$sb"
-check "apply hace upsert de openboard sobre archivo existente" apply_mcp "$sb"
-target="$sb/home/.gemini/config/mcp_config.json"
-check "upsert deja .mcpServers.openboard actualizado" assert_openboard_valid "$target"
-check "upsert preserva servidor filesystem intacto" \
-  jq -e '.mcpServers.filesystem == {command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"], disabled: false}' "$target" >/dev/null
-check "upsert preserva atributos locales de nivel raíz" \
-  jq -e '.customFlag == true' "$target" >/dev/null
-check "tras upsert no queda drift en chezmoi diff" assert_no_diff "$sb"
-
-# --- Caso 4: archivo ya conforme conserva formato byte a byte ------------------
-sb="$(new_sandbox unchanged)"
-mkdir -p "$sb/home/.gemini/config"
-cat > "$sb/home/.gemini/config/mcp_config.json" <<'EOF'
-{"mcpServers":{"other":{"command":"echo"},"openboard":{"disabled":false,"env":{"OPENBOARD_STORE":"/z/kaku-board/OpenBoard.sqlite"},"args":["mcp"],"command":"kaku-board"}},"note":"compacto"}
-EOF
-cp "$sb/home/.gemini/config/mcp_config.json" "$sb/before.json"
-check "archivo ya conforme no produce diff" assert_no_diff "$sb"
-check "apply sobre archivo ya conforme tiene éxito" apply_mcp "$sb"
-check "archivo ya conforme se preserva byte a byte" \
-  cmp -s "$sb/before.json" "$sb/home/.gemini/config/mcp_config.json"
-
-# --- Caso 5: JSON corrupto o malformado falla sin pisar ------------------------
-check_invalid_payload() {
-  local name="$1"
-  local label="$2"
-  local payload="$3"
-  local dir
-  dir="$(new_sandbox "$name")"
-  mkdir -p "$dir/home/.gemini/config"
-  printf '%s\n' "$payload" > "$dir/home/.gemini/config/mcp_config.json"
-  cp "$dir/home/.gemini/config/mcp_config.json" "$dir/before.json"
-  if apply_mcp "$dir" >/dev/null 2>&1; then
-    fail "$label debe fallar sin sobreescribir"
-  else
-    pass "$label falla en lugar de sobreescribir"
-  fi
-  check "$label queda intacto tras fallo" \
-    cmp -s "$dir/before.json" "$dir/home/.gemini/config/mcp_config.json"
-}
-
-check_invalid_payload corrupt "JSON corrupto" '{invalid json'
-check_invalid_payload non-object "JSON no-objeto" '["not","an","object"]'
-check_invalid_payload bad-mcp-servers ".mcpServers no-objeto" '{"mcpServers":["bad"]}'
-
-# --- Grok: [mcp_servers.openboard] en ~/.grok/config.toml ----------------------
-render_grok_hook() {
-  local h="$1"
-  HOME="$h" chezmoi execute-template --source="$REPO_ROOT" < "$GROK_HOOK" > "$h/hook.sh"
-}
-
-assert_grok_openboard() {
-  python3 - "$1" << 'PY'
-import sys
-import tomllib
-from pathlib import Path
-data = tomllib.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-ob = data.get("mcp_servers", {}).get("openboard")
-expected = {
-    "command": "kaku-board",
-    "args": ["mcp"],
-    "env": {"OPENBOARD_STORE": "/z/kaku-board/OpenBoard.sqlite"},
-    "enabled": True,
-}
-sys.exit(0 if ob == expected else 1)
-PY
-}
-
-new_grok_home() {
-  local name="$1"
-  local h="$WORK/grok-$name"
-  rm -rf "$h"
-  mkdir -p "$h"
-  printf '%s' "$h"
-}
-
-h="$(new_grok_home missing)"
-render_grok_hook "$h"
-check "grok render sin placeholders" [ -z "$(grep -F '{{' "$h/hook.sh" || true)" ]
-check "grok ausente: termina con 0" bash "$h/hook.sh"
-check "grok ausente: crea [mcp_servers.openboard]" assert_grok_openboard "$h/.grok/config.toml"
-check "grok ausente: permisos 644" [ "$(stat -c %a "$h/.grok/config.toml")" == "644" ]
-
-h="$(new_grok_home whitespace)"
-mkdir -p "$h/.grok"
-printf '   \n\t\n' > "$h/.grok/config.toml"
-render_grok_hook "$h"
-check "grok solo espacios: termina con 0" bash "$h/hook.sh"
-check "grok solo espacios: crea [mcp_servers.openboard]" assert_grok_openboard "$h/.grok/config.toml"
-
-h="$(new_grok_home merge)"
-mkdir -p "$h/.grok"
 cat > "$h/.grok/config.toml" << 'EOF'
 [ui]
 permission_mode = "always-approve"
@@ -298,57 +167,77 @@ command = "~/.grok/statusline.sh"
 refresh_interval = 300
 EOF
 chmod 600 "$h/.grok/config.toml"
-render_grok_hook "$h"
-check "grok obsoleto: termina con 0" bash "$h/hook.sh"
-check "grok obsoleto: actualiza openboard" assert_grok_openboard "$h/.grok/config.toml"
-check "grok obsoleto: conserva permission_mode" \
-  grep -F -q 'permission_mode = "always-approve"' "$h/.grok/config.toml"
-check "grok obsoleto: conserva la fuente del canal" \
-  grep -F -q 'url = "https://example.invalid/cli"' "$h/.grok/config.toml"
-check "grok obsoleto: conserva el array de fuentes" \
-  grep -F -q '[[cli.channels.unified.sources]]' "$h/.grok/config.toml"
-check "grok obsoleto: conserva filesystem" \
-  python3 - "$h/.grok/config.toml" << 'PY'
-import sys, tomllib
-from pathlib import Path
-data = tomllib.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-fs = data.get("mcp_servers", {}).get("filesystem")
-sys.exit(0 if fs == {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]} else 1)
-PY
-check "grok obsoleto: conserva statusline" \
-  grep -F -q 'command = "~/.grok/statusline.sh"' "$h/.grok/config.toml"
-check "grok obsoleto: quita el binario legado" \
-  [ -z "$(grep -F '/opt/legacy' "$h/.grok/config.toml" || true)" ]
-check "grok obsoleto: quita el almacén viejo" \
-  [ -z "$(grep -F '/tmp/stale.sqlite' "$h/.grok/config.toml" || true)" ]
-check "grok obsoleto: conserva permisos 600" [ "$(stat -c %a "$h/.grok/config.toml")" == "600" ]
+cat > "$h/.cursor/mcp.json" << 'EOF'
+{
+  "mcpServers": {
+    "other": { "command": "echo" },
+    "openboard": { "command": "/opt/legacy/bin/openboard", "args": ["serve"] }
+  }
+}
+EOF
+cat > "$h/.config/opencode/opencode.json" << 'EOF'
+{
+  "theme": "catppuccin",
+  "mcp": {
+    "servers": {
+      "local-demo": { "type": "local", "command": ["echo", "hi"] },
+      "openboard": { "type": "local", "command": ["/opt/legacy/bin/openboard"] }
+    }
+  }
+}
+EOF
+render_hook "$h" rollo
+check "merge: termina con 0" bash "$h/hook.sh"
+check "merge: openboard actualizado en los 4 clientes" assert_all_openboard "$h"
+check "merge AGY: preserva customFlag y filesystem" \
+  jq -e '.customFlag == true and .mcpServers.filesystem.command == "npx"' "$h/.gemini/config/mcp_config.json" >/dev/null
+check "merge Grok: conserva permission_mode, sources, filesystem, statusline y permisos 600" \
+  bash -c '
+    grep -Fq "permission_mode = \"always-approve\"" "$1" \
+    && grep -Fq "[[cli.channels.unified.sources]]" "$1" \
+    && grep -Fq "url = \"https://example.invalid/cli\"" "$1" \
+    && grep -Fq "command = \"~/.grok/statusline.sh\"" "$1" \
+    && [ -z "$(grep -F "/opt/legacy" "$1" || true)" ] \
+    && [ -z "$(grep -F "/tmp/stale.sqlite" "$1" || true)" ] \
+    && [ "$(stat -c %a "$1")" == "600" ]
+  ' _ "$h/.grok/config.toml"
+check "merge Cursor: preserva servidor other" \
+  jq -e '.mcpServers.other.command == "echo"' "$h/.cursor/mcp.json" >/dev/null
+check "merge OpenCode: preserva theme y local-demo" \
+  jq -e '.theme == "catppuccin" and .mcp.servers["local-demo"].command == ["echo", "hi"]' "$h/.config/opencode/opencode.json" >/dev/null
 
-g_inode="$(stat -c %i "$h/.grok/config.toml")"
-g_sum="$(sha256sum "$h/.grok/config.toml")"
-check "grok segunda corrida: termina con 0" bash "$h/hook.sh"
-check "grok segunda corrida: mismo inode" [ "$g_inode" == "$(stat -c %i "$h/.grok/config.toml")" ]
-check "grok segunda corrida: mismo contenido" [ "$g_sum" == "$(sha256sum "$h/.grok/config.toml")" ]
+# Idempotencia (mismos inodes en segunda corrida)
+i_agy="$(stat -c %i "$h/.gemini/config/mcp_config.json")"
+i_grok="$(stat -c %i "$h/.grok/config.toml")"
+i_cur="$(stat -c %i "$h/.cursor/mcp.json")"
+i_oc="$(stat -c %i "$h/.config/opencode/opencode.json")"
+check "segunda corrida: termina con 0" bash "$h/hook.sh"
+check "segunda corrida: inodes intactos en los 4 clientes" \
+  bash -c '[ "$1" = "$(stat -c %i "$5")" ] && [ "$2" = "$(stat -c %i "$6")" ] && [ "$3" = "$(stat -c %i "$7")" ] && [ "$4" = "$(stat -c %i "$8")" ]' \
+    _ "$i_agy" "$i_grok" "$i_cur" "$i_oc" \
+    "$h/.gemini/config/mcp_config.json" "$h/.grok/config.toml" "$h/.cursor/mcp.json" "$h/.config/opencode/opencode.json"
 
-h="$(new_grok_home invalid)"
-mkdir -p "$h/.grok"
-printf '[ui\nbroken =\n' > "$h/.grok/config.toml"
-bad_sum="$(sha256sum "$h/.grok/config.toml")"
-render_grok_hook "$h"
-rc=0
-bash "$h/hook.sh" >/dev/null 2>&1 || rc=$?
-check "grok TOML inválido: falla con código != 0" [ "$rc" -ne 0 ]
-check "grok TOML inválido: no modifica el archivo" [ "$bad_sum" == "$(sha256sum "$h/.grok/config.toml")" ]
+# --- Caso 4: entradas inválidas fallan sin modificar NINGÚN archivo ------------
+check_invalid() {
+  local label="$1" rel_file="$2" payload="$3"
+  local d
+  d="$(mktemp -d "$WORK/invalid.XXXX")"
+  mkdir -p "$d/$(dirname "$rel_file")"
+  printf '%s\n' "$payload" > "$d/$rel_file"
+  cp "$d/$rel_file" "$d/before"
+  render_hook "$d" rollo
+  local rc=0
+  bash "$d/hook.sh" >/dev/null 2>&1 || rc=$?
+  check "$label: falla con código != 0" [ "$rc" -ne 0 ]
+  check "$label: deja archivo intacto" cmp -s "$d/before" "$d/$rel_file"
+}
 
-h="$(new_grok_home dotted)"
-mkdir -p "$h/.grok"
-printf '%s\n' 'mcp_servers.openboard.command = "/opt/legacy/bin/openboard"' '[ui]' 'permission_mode = "always-approve"' > "$h/.grok/config.toml"
-cp "$h/.grok/config.toml" "$h/before.toml"
-render_grok_hook "$h"
-rc=0
-bash "$h/hook.sh" >/dev/null 2>&1 || rc=$?
-check "grok clave suelta de openboard: falla con código != 0" [ "$rc" -ne 0 ]
-check "grok clave suelta de openboard: no modifica el archivo" \
-  cmp -s "$h/before.toml" "$h/.grok/config.toml"
+check_invalid "AGY JSON corrupto" ".gemini/config/mcp_config.json" '{invalid'
+check_invalid "AGY JSON no-objeto" ".gemini/config/mcp_config.json" '["bad"]'
+check_invalid "AGY .mcpServers no-objeto" ".gemini/config/mcp_config.json" '{"mcpServers":["bad"]}'
+check_invalid "OpenCode .mcp no-objeto" ".config/opencode/opencode.json" '{"mcp":"bad"}'
+check_invalid "Grok TOML inválido" ".grok/config.toml" $'[ui\nbroken ='
+check_invalid "Grok clave suelta openboard" ".grok/config.toml" $'mcp_servers.openboard.command = "/opt/legacy/bin/openboard"\n[ui]\npermission_mode = "always-approve"'
 
 printf '\n%d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

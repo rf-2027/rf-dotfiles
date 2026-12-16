@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016
 # ==============================================================================
-# test-niri-agent-mcps.sh — TinyFish, Honcho y TickTick solo para niri y
-# niri-classic. Sandboxes: no toca $HOME ni la red. grok y npm son dobles.
+# test-niri-agent-mcps.sh — Motor unificado de MCPs, plugins, skills y CLIs
+# para niri, niri-classic y otros usuarios (openboard, tinyfish, ticktick,
+# honcho, cloudflare + plugin AGY + skills Cloudflare + cf CLI).
+# Sandboxes: no toca $HOME ni la red; grok, agy y npm son dobles.
 # ==============================================================================
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-HOOK="$REPO_ROOT/run_after_configure-niri-agent-mcps.sh.tmpl"
+HOOK="$REPO_ROOT/run_after_configure-agent-mcps.sh.tmpl"
 
 PASS_COUNT=0
 FAIL_COUNT=0
@@ -24,25 +27,11 @@ trap 'rm -rf "$WORK"' EXIT
 check "hook existe y es ejecutable" [ -x "$HOOK" ]
 check "hook no es run_onchange" [ -z "$(basename "$HOOK" | grep -F onchange || true)" ]
 check "hook no hardcodea /home/<user>" [ -z "$(grep -F '/home/' "$HOOK" || true)" ]
-check "hook instala el plugin con --trust" grep -F -q 'plugin install tinyfish --trust' "$HOOK"
-check "hook agrega el marketplace oficial" grep -F -q 'xai-org/plugin-marketplace' "$HOOK"
-check "hook declara Honcho y TickTick" grep -F -q 'https://mcp.honcho.dev' "$HOOK"
-check "hook declara la CLI de TickTick" grep -F -q '@ticktick/ticktick-cli' "$HOOK"
-
-managed_scripts() {
-  CHEZMOI_PROFILE="$1" chezmoi managed \
-    --source="$REPO_ROOT" \
-    --config="$WORK/managed.toml" \
-    --persistent-state="$WORK/managed.boltdb" \
-    --include=scripts -p relative
-}
-: > "$WORK/managed.toml"
-for profile in clavis omarchy nyxuri; do
-  check "$profile incluye configure-niri-agent-mcps.sh" \
-    grep -Fxq 'configure-niri-agent-mcps.sh' <(managed_scripts "$profile")
-done
-check "clavis-upstream excluye configure-niri-agent-mcps.sh" \
-  [ -z "$(managed_scripts clavis-upstream | grep -F 'configure-niri-agent-mcps.sh' || true)" ]
+check "hook instala el plugin tinyfish con --trust" grep -F -q 'plugin install tinyfish --trust' "$HOOK"
+check "hook agrega el marketplace oficial de Grok" grep -F -q 'xai-org/plugin-marketplace' "$HOOK"
+check "hook instala el plugin oficial cloudflare en AGY" grep -F -q 'cloudflare@antigravity-plugins-partners' "$HOOK"
+check "hook declara la CLI de TickTick y cf" \
+  bash -c 'grep -Fq "@ticktick/ticktick-cli" "$1" && grep -Fq "ensure_npm_global \"cf\"" "$1"' _ "$HOOK"
 
 render_hook() {
   local h="$1" user="$2"
@@ -90,22 +79,57 @@ case "\$1 \$2" in
     ;;
 esac
 EOF
+  cat > "$h/bin/agy" << EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$h/state/agy.log"
+case "\$1 \$2" in
+  "plugin list")
+    if [[ -f "$h/state/agy-cf-installed" ]]; then
+      printf '%s\n' '[{"name":"cloudflare","enabled":true,"mcpServers":["cloudflare"]}]'
+    else
+      printf '%s\n' '[]'
+    fi
+    ;;
+  "plugin install")
+    if [[ "\$3" != "cloudflare@antigravity-plugins-partners" ]]; then
+      echo "agy install inesperado: \$*" >&2
+      exit 1
+    fi
+    mkdir -p "$h/.gemini/config/plugins/cloudflare/skills/cloudflare" \
+             "$h/.gemini/config/plugins/cloudflare/skills/wrangler"
+    printf '# cloudflare\n' > "$h/.gemini/config/plugins/cloudflare/skills/cloudflare/SKILL.md"
+    printf '# wrangler\n' > "$h/.gemini/config/plugins/cloudflare/skills/wrangler/SKILL.md"
+    touch "$h/state/agy-cf-installed"
+    echo "installed cloudflare plugin"
+    ;;
+  *)
+    echo "agy inesperado: \$*" >&2
+    exit 1
+    ;;
+esac
+EOF
   cat > "$h/bin/npm" << EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "$h/state/npm.log"
 if [[ "\$1" == "ls" ]]; then
-  [[ -f "$h/state/npm-installed" ]]
+  pkg="\${*: -1}"
+  [[ -f "$h/state/npm-\${pkg//\//_}" ]]
   exit
 fi
-if [[ "\$1" == "install" && "\$*" == *@ticktick/ticktick-cli* ]]; then
+if [[ "\$1" == "install" ]]; then
   [[ -n "\${NPM_CONFIG_PREFIX:-}" ]] || { echo "falta prefix" >&2; exit 1; }
-  touch "$h/state/npm-installed"
-  exit 0
+  pkg="\${*: -1}"
+  case "\$pkg" in
+    @ticktick/ticktick-cli|cf)
+      touch "$h/state/npm-\${pkg//\//_}"
+      exit 0
+      ;;
+  esac
 fi
 echo "npm inesperado: \$*" >&2
 exit 1
 EOF
-  chmod +x "$h/bin/grok" "$h/bin/npm"
+  chmod +x "$h/bin/grok" "$h/bin/agy" "$h/bin/npm"
 }
 
 run_hook() {
@@ -113,14 +137,17 @@ run_hook() {
   PATH="$h/bin:/usr/bin:/bin" bash "$h/hook.sh"
 }
 
+# --- Caso 1: niri con clave Honcho, archivo Cloudflare y skill local existente -
 h="$(mktemp -d "$WORK/niri.XXXX")"
 render_hook "$h" niri
 if command -v shellcheck >/dev/null 2>&1; then
-  check "hook renderizado pasa shellcheck" shellcheck "$h/hook.sh"
+  check "hook renderizado (niri) pasa shellcheck" shellcheck "$h/hook.sh"
 fi
 check "render de niri sin placeholders" [ -z "$(grep -F '{{' "$h/hook.sh" || true)" ]
 install_fakes "$h"
-mkdir -p "$h/.grok" "$h/.gemini/config"
+mkdir -p "$h/.grok" "$h/.gemini/config" "$h/.config/honcho" "$h/.config/cloudflare" "$h/.agents/skills/rf-local"
+printf '# custom\n' > "$h/.agents/skills/rf-local/SKILL.md"
+printf '# Existing rules\n' > "$h/.gemini/AGENTS.md"
 cat > "$h/.grok/config.toml" << 'EOF'
 [ui]
 permission_mode = "always-approve"
@@ -128,11 +155,6 @@ permission_mode = "always-approve"
 [[cli.channels.unified.sources]]
 url = "https://example.invalid/cli"
 auth = "anonymous"
-
-[mcp_servers.openboard]
-command = "kaku-board"
-args = ["mcp"]
-enabled = true
 
 [mcp_servers.ticktick]
 url = "https://old.example/ticktick"
@@ -142,102 +164,114 @@ chmod 600 "$h/.grok/config.toml"
 cat > "$h/.gemini/config/mcp_config.json" << 'EOF'
 {
   "customFlag": true,
-  "mcpServers": {
-    "openboard": {
-      "command": "kaku-board",
-      "args": ["mcp"],
-      "disabled": false
-    }
-  }
+  "mcpServers": {}
 }
 EOF
-mkdir -p "$h/.config/honcho"
 printf 'hch-test-key\n' > "$h/.config/honcho/api-key"
+printf '0123456789abcdef0123456789abcdef\n' > "$h/.config/cloudflare/account-id"
+chmod 644 "$h/.config/cloudflare/account-id"
+
 check "niri: termina con 0" run_hook "$h"
-check "niri: grok agrega el marketplace y luego instala con --trust" \
-  grep -F -q 'plugin marketplace add xai-org/plugin-marketplace' "$h/state/grok.log"
-check "niri: grok instala tinyfish --trust" \
-  grep -F -q 'plugin install tinyfish --trust' "$h/state/grok.log"
-check "niri: TickTick de Grok apunta a mcp.ticktick.com" \
+check "niri: protege ~/.config/cloudflare en 700 y account-id en 600" \
+  bash -c '[ "$(stat -c %a "$1")" == "700" ] && [ "$(stat -c %a "$2")" == "600" ]' \
+    _ "$h/.config/cloudflare" "$h/.config/cloudflare/account-id"
+check "niri: grok agrega marketplace e instala tinyfish --trust" \
+  bash -c 'grep -Fq "plugin marketplace add xai-org/plugin-marketplace" "$1" && grep -Fq "plugin install tinyfish --trust" "$1"' _ "$h/state/grok.log"
+check "niri: AGY instala plugin cloudflare@antigravity-plugins-partners" \
+  grep -Fq 'plugin install cloudflare@antigravity-plugins-partners' "$h/state/agy.log"
+check "niri: enlaza skills de Cloudflare en ~/.agents/skills sin tocar skills existentes" \
+  bash -c '[ -L "$1/cloudflare" ] && [ -L "$1/wrangler" ] && [ -f "$1/rf-local/SKILL.md" ]' _ "$h/.agents/skills"
+check "niri: Grok contiene openboard, tinyfish, ticktick y honcho (sin cloudflare)" \
   python3 - "$h/.grok/config.toml" << 'PY'
 import sys, tomllib
 from pathlib import Path
 data = tomllib.loads(Path(sys.argv[1]).read_text())
-ok = data["mcp_servers"]["tinyfish"] == {"url": "https://agent.tinyfish.ai/mcp", "enabled": True}
-ok = ok and data["mcp_servers"]["ticktick"] == {"url": "https://mcp.ticktick.com", "enabled": True}
-ok = ok and data["mcp_servers"]["honcho"]["url"] == "https://mcp.honcho.dev"
-ok = ok and data["mcp_servers"]["honcho"]["bearer_token_file"] == "~/.config/honcho/api-key"
-ok = ok and data["mcp_servers"]["honcho"]["headers"] == {
-    "X-Honcho-Plugin": "grok",
-    "X-Honcho-Workspace-ID": "UNICA",
-}
-ok = ok and data["mcp_servers"]["openboard"]["command"] == "kaku-board"
+ms = data["mcp_servers"]
+ok = (
+    ms["openboard"] == {"command": "kaku-board", "args": ["mcp"], "env": {"OPENBOARD_STORE": "/z/kaku-board/OpenBoard.sqlite"}, "enabled": True}
+    and ms["tinyfish"] == {"url": "https://agent.tinyfish.ai/mcp", "enabled": True}
+    and ms["ticktick"] == {"url": "https://mcp.ticktick.com", "enabled": True}
+    and ms["honcho"] == {
+        "url": "https://mcp.honcho.dev",
+        "enabled": True,
+        "bearer_token_file": "~/.config/honcho/api-key",
+        "headers": {"X-Honcho-Plugin": "grok", "X-Honcho-Workspace-ID": "UNICA"},
+    }
+    and "cloudflare" not in ms
+)
 sys.exit(0 if ok else 1)
 PY
-check "niri: conserva la fuente del canal" \
-  grep -F -q 'url = "https://example.invalid/cli"' "$h/.grok/config.toml"
-check "niri: quita la URL vieja de TickTick" \
-  [ -z "$(grep -F 'old.example' "$h/.grok/config.toml" || true)" ]
-check "niri: conserva permisos 600 de config.toml" \
-  [ "$(stat -c %a "$h/.grok/config.toml")" == "600" ]
-check "niri: Gemini conserva openboard y customFlag" \
-  jq -e '.customFlag == true and .mcpServers.openboard.command == "kaku-board"' "$h/.gemini/config/mcp_config.json"
-check "niri: Gemini deja tinyfish, ticktick y honcho" \
+check "niri: Grok conserva fuente de canal, quita URL vieja y mantiene permisos 600" \
+  bash -c 'grep -Fq "https://example.invalid/cli" "$1" && [ -z "$(grep -F "old.example" "$1" || true)" ] && [ "$(stat -c %a "$1")" == "600" ]' _ "$h/.grok/config.toml"
+check "niri: AGY mcp_config.json deja openboard, tinyfish, ticktick, honcho (y NO duplica cloudflare porque lo trae el plugin)" \
   jq -e --arg auth "Bearer hch-test-key" '
-    .mcpServers.tinyfish == {"url":"https://agent.tinyfish.ai/mcp","disabled":false}
+    .customFlag == true
+    and .mcpServers.openboard == {"command":"kaku-board","args":["mcp"],"env":{"OPENBOARD_STORE":"/z/kaku-board/OpenBoard.sqlite"},"disabled":false}
+    and .mcpServers.tinyfish == {"url":"https://agent.tinyfish.ai/mcp","disabled":false}
     and .mcpServers.ticktick == {"url":"https://mcp.ticktick.com","disabled":false}
     and .mcpServers.honcho == {"url":"https://mcp.honcho.dev","headers":{"X-Honcho-Plugin":"antigravity","X-Honcho-Workspace-ID":"UNICA","Authorization":$auth},"disabled":false}
-  ' "$h/.gemini/config/mcp_config.json"
+    and (.mcpServers | has("cloudflare") | not)
+  ' "$h/.gemini/config/mcp_config.json" >/dev/null
 check "niri: con clave, mcp_config.json queda en 600" \
   [ "$(stat -c %a "$h/.gemini/config/mcp_config.json")" == "600" ]
-check "niri: la salida no imprime la clave" \
+check "niri: Cursor deja openboard y cloudflare" \
+  jq -e '
+    .mcpServers.openboard == {"command":"kaku-board","args":["mcp"],"env":{"OPENBOARD_STORE":"/z/kaku-board/OpenBoard.sqlite"}}
+    and .mcpServers.cloudflare == {"url":"https://mcp.cloudflare.com/mcp"}
+    and (.mcpServers | has("honcho") | not)
+  ' "$h/.cursor/mcp.json" >/dev/null
+check "niri: OpenCode deja openboard (local) y cloudflare (remote)" \
+  jq -e '
+    .mcp.servers.openboard == {"type":"local","command":["kaku-board","mcp"],"environment":{"OPENBOARD_STORE":"/z/kaku-board/OpenBoard.sqlite"}}
+    and .mcp.servers.cloudflare == {"type":"remote","url":"https://mcp.cloudflare.com/mcp"}
+    and (.mcp.servers | has("honcho") | not)
+  ' "$h/.config/opencode/opencode.json" >/dev/null
+check "niri: añade regla de cf CLI a ~/.gemini/AGENTS.md (conservando existente) y ~/.config/opencode/AGENTS.md" \
+  bash -c '
+    grep -Fq "# Existing rules" "$1" \
+    && grep -Fqx "When interacting with Cloudflare, use the cf CLI unless the project has a Wrangler configuration file." "$1" \
+    && grep -Fqx "When interacting with Cloudflare, use the cf CLI unless the project has a Wrangler configuration file." "$2"
+  ' _ "$h/.gemini/AGENTS.md" "$h/.config/opencode/AGENTS.md"
+check "niri: la salida nunca imprime la clave" \
   [ -z "$(PATH="$h/bin:/usr/bin:/bin" bash "$h/hook.sh" | grep -F 'hch-test-key' || true)" ]
-check "niri: instala la CLI una vez" \
-  [ "$(grep -c '^install ' "$h/state/npm.log")" -eq 1 ]
+check "niri: instala @ticktick/ticktick-cli y cf una sola vez" \
+  bash -c '[ "$(grep -c "^install .*\@ticktick/ticktick-cli" "$1")" -eq 1 ] && [ "$(grep -c "^install .* cf$" "$1")" -eq 1 ]' _ "$h/state/npm.log"
 
-g_inode="$(stat -c %i "$h/.grok/config.toml")"
-m_inode="$(stat -c %i "$h/.gemini/config/mcp_config.json")"
+# Segunda corrida idempotente
+i_grok="$(stat -c %i "$h/.grok/config.toml")"
+i_agy="$(stat -c %i "$h/.gemini/config/mcp_config.json")"
+i_cur="$(stat -c %i "$h/.cursor/mcp.json")"
+i_oc="$(stat -c %i "$h/.config/opencode/opencode.json")"
+agents_md_lines="$(wc -l < "$h/.gemini/AGENTS.md")"
 : > "$h/state/grok.log"
+: > "$h/state/agy.log"
 : > "$h/state/npm.log"
 check "niri segunda corrida: termina con 0" run_hook "$h"
-check "niri segunda corrida: no reinstala el plugin" \
-  [ -z "$(grep -F 'plugin install' "$h/state/grok.log" || true)" ]
-check "niri segunda corrida: no reinstala la CLI" \
-  [ -z "$(grep -E '^install( |$)' "$h/state/npm.log" || true)" ]
-check "niri segunda corrida: mismo inode de Grok" \
-  [ "$g_inode" == "$(stat -c %i "$h/.grok/config.toml")" ]
-check "niri segunda corrida: mismo inode de Gemini" \
-  [ "$m_inode" == "$(stat -c %i "$h/.gemini/config/mcp_config.json")" ]
+check "niri segunda corrida: no reinstala plugins ni CLIs" \
+  bash -c '[ -z "$(grep -F "plugin install" "$1" || true)" ] && [ -z "$(grep -F "plugin install" "$2" || true)" ] && [ -z "$(grep -E "^install( |$)" "$3" || true)" ]' \
+    _ "$h/state/grok.log" "$h/state/agy.log" "$h/state/npm.log"
+check "niri segunda corrida: no duplica regla en AGENTS.md" \
+  [ "$agents_md_lines" -eq "$(wc -l < "$h/.gemini/AGENTS.md")" ]
+check "niri segunda corrida: mismos inodes en los 4 clientes" \
+  bash -c '[ "$1" = "$(stat -c %i "$5")" ] && [ "$2" = "$(stat -c %i "$6")" ] && [ "$3" = "$(stat -c %i "$7")" ] && [ "$4" = "$(stat -c %i "$8")" ]' \
+    _ "$i_grok" "$i_agy" "$i_cur" "$i_oc" \
+    "$h/.grok/config.toml" "$h/.gemini/config/mcp_config.json" "$h/.cursor/mcp.json" "$h/.config/opencode/opencode.json"
 
+# --- Caso 2: niri-classic sin clave Honcho ------------------------------------
 h="$(mktemp -d "$WORK/niri-classic.XXXX")"
 render_hook "$h" niri-classic
 install_fakes "$h"
-mkdir -p "$h/.gemini/config"
-cat > "$h/.gemini/config/mcp_config.json" << 'EOF'
-{
-  "mcpServers": {
-    "openboard": {
-      "command": "kaku-board",
-      "args": ["mcp"],
-      "disabled": false
-    }
-  }
-}
-EOF
 check "niri-classic sin clave: termina con 0" run_hook "$h"
-check "niri-classic sin clave: Gemini conserva openboard y siembra sin autenticar" \
-  jq -e '
-    .mcpServers.openboard.command == "kaku-board"
-    and .mcpServers.tinyfish == {"url":"https://agent.tinyfish.ai/mcp","disabled":false}
-    and .mcpServers.ticktick == {"url":"https://mcp.ticktick.com","disabled":false}
-    and .mcpServers.honcho == {"url":"https://mcp.honcho.dev","headers":{"X-Honcho-Plugin":"antigravity","X-Honcho-Workspace-ID":"UNICA"},"disabled":false}
-    and (.mcpServers.honcho.headers | has("Authorization") | not)
-  ' "$h/.gemini/config/mcp_config.json"
-nc_inode="$(stat -c %i "$h/.gemini/config/mcp_config.json")"
-check "niri-classic segunda corrida: termina con 0" run_hook "$h"
-check "niri-classic segunda corrida: mismo inode de Gemini" \
-  [ "$nc_inode" == "$(stat -c %i "$h/.gemini/config/mcp_config.json")" ]
+check "niri-classic sin clave: AGY siembra Honcho sin Authorization y plugin cloudflare" \
+  bash -c '
+    jq -e ".mcpServers.honcho == {\"url\":\"https://mcp.honcho.dev\",\"headers\":{\"X-Honcho-Plugin\":\"antigravity\",\"X-Honcho-Workspace-ID\":\"UNICA\"},\"disabled\":false} and (.mcpServers.honcho.headers | has(\"Authorization\") | not)" "$1" >/dev/null \
+    && [ -f "$2/cloudflare/SKILL.md" ]
+  ' _ "$h/.gemini/config/mcp_config.json" "$h/.agents/skills"
+check "niri-classic sin clave: Cursor y OpenCode reciben cloudflare" \
+  bash -c 'jq -e ".mcpServers.cloudflare.url == \"https://mcp.cloudflare.com/mcp\"" "$1" >/dev/null && jq -e ".mcp.servers.cloudflare.url == \"https://mcp.cloudflare.com/mcp\"" "$2" >/dev/null' \
+    _ "$h/.cursor/mcp.json" "$h/.config/opencode/opencode.json"
 
+# --- Caso 3: atomicidad transaccional ante TOML inválido ----------------------
 h="$(mktemp -d "$WORK/bad.XXXX")"
 render_hook "$h" niri-classic
 install_fakes "$h"
@@ -247,26 +281,23 @@ bad_sum="$(sha256sum "$h/.grok/config.toml")"
 rc=0
 PATH="$h/bin:/usr/bin:/bin" bash "$h/hook.sh" >/dev/null 2>&1 || rc=$?
 check "TOML inválido: falla con código != 0" [ "$rc" -ne 0 ]
-check "TOML inválido: no modifica el archivo" [ "$bad_sum" == "$(sha256sum "$h/.grok/config.toml")" ]
-check "TOML inválido: no crea mcp_config.json" [ ! -e "$h/.gemini/config/mcp_config.json" ]
+check "TOML inválido: no modifica config.toml" [ "$bad_sum" == "$(sha256sum "$h/.grok/config.toml")" ]
+check "TOML inválido: no crea mcp_config.json, cursor ni opencode" \
+  bash -c '[ ! -e "$1" ] && [ ! -e "$2" ] && [ ! -e "$3" ]' \
+    _ "$h/.gemini/config/mcp_config.json" "$h/.cursor/mcp.json" "$h/.config/opencode/opencode.json"
 
-h="$(mktemp -d "$WORK/json.XXXX")"
-render_hook "$h" niri
-install_fakes "$h"
-mkdir -p "$h/.gemini/config"
-printf '{invalid\n' > "$h/.gemini/config/mcp_config.json"
-bad_sum="$(sha256sum "$h/.gemini/config/mcp_config.json")"
-rc=0
-PATH="$h/bin:/usr/bin:/bin" bash "$h/hook.sh" >/dev/null 2>&1 || rc=$?
-check "JSON inválido: falla con código != 0" [ "$rc" -ne 0 ]
-check "JSON inválido: no modifica el archivo" [ "$bad_sum" == "$(sha256sum "$h/.gemini/config/mcp_config.json")" ]
-
+# --- Caso 4: otro usuario (rollo) solo recibe openboard, nunca los de niri ----
 h="$(mktemp -d "$WORK/rollo.XXXX")"
 render_hook "$h" rollo
-check "rollo: el render sale sin configurar" grep -F -q 'omitidos para rollo' "$h/hook.sh"
-check "rollo: termina con 0" bash "$h/hook.sh"
-check "rollo: no crea config de Grok" [ ! -e "$h/.grok/config.toml" ]
-check "rollo: no crea mcp_config.json" [ ! -e "$h/.gemini/config/mcp_config.json" ]
+check "rollo: termina con 0 sin necesitar grok, agy ni npm" env PATH="/usr/bin:/bin" bash "$h/hook.sh"
+check "rollo: recibe openboard y NO recibe cloudflare, tinyfish, ticktick ni honcho" \
+  bash -c '
+    jq -e ".mcpServers.openboard.command == \"kaku-board\" and (.mcpServers | has(\"cloudflare\") | not) and (.mcpServers | has(\"honcho\") | not)" "$1" >/dev/null \
+    && jq -e ".mcpServers.openboard.command == \"kaku-board\" and (.mcpServers | has(\"cloudflare\") | not)" "$2" >/dev/null \
+    && jq -e ".mcp.servers.openboard.type == \"local\" and (.mcp.servers | has(\"cloudflare\") | not)" "$3" >/dev/null
+  ' _ "$h/.gemini/config/mcp_config.json" "$h/.cursor/mcp.json" "$h/.config/opencode/opencode.json"
+check "rollo: no crea ~/.config/cloudflare, ~/.config/honcho ni ~/.gemini/AGENTS.md" \
+  bash -c '[ ! -e "$1" ] && [ ! -e "$2" ] && [ ! -e "$3" ]' _ "$h/.config/cloudflare" "$h/.config/honcho" "$h/.gemini/AGENTS.md"
 
 printf '\n%d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

@@ -14,6 +14,18 @@ export BROWSER=google-chrome-stable
 
 # Cursor API key (kept out of the repo; see .gitignore)
 [[ -r ~/.config/cursor/api-key ]] && export CURSOR_API_KEY="$(<~/.config/cursor/api-key)"
+
+# Cloudflare local config (kept out of the repo; 0600 files under ~/.config/cloudflare/)
+if [[ -r "$HOME/.config/cloudflare/account-id" ]]; then
+  _rf_cf_acct="$(tr -d '[:space:]' < "$HOME/.config/cloudflare/account-id")"
+  [[ -n "$_rf_cf_acct" ]] && export CLOUDFLARE_ACCOUNT_ID="$_rf_cf_acct"
+  unset _rf_cf_acct
+fi
+if [[ -r "$HOME/.config/cloudflare/api-token" ]]; then
+  _rf_cf_tok="$(tr -d '[:space:]' < "$HOME/.config/cloudflare/api-token")"
+  [[ -n "$_rf_cf_tok" ]] && export CLOUDFLARE_API_TOKEN="$_rf_cf_tok"
+  unset _rf_cf_tok
+fi
 {{- end }}
 
 # If not running interactively, don't do anything else (leave this above the rc source)

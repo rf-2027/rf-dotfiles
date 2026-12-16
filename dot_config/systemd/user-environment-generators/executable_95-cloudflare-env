@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# 95-cloudflare-env — systemd user-environment-generator
+# Exporta CLOUDFLARE_ACCOUNT_ID a toda la sesión gráfica (Niri, AGY, Cursor,
+# OpenCode, make) leyendo ~/.config/cloudflare/account-id si existe y es válido.
+# Nunca versiona el Account ID en git ni expone API tokens al entorno global.
+# ==============================================================================
+set -euo pipefail
+
+acct_file="${XDG_CONFIG_HOME:-$HOME/.config}/cloudflare/account-id"
+if [[ -r "$acct_file" ]]; then
+  acct="$(tr -d '[:space:]' < "$acct_file")"
+  if [[ "$acct" =~ ^[0-9a-fA-F]{32}$ ]]; then
+    printf 'CLOUDFLARE_ACCOUNT_ID=%s\n' "${acct,,}"
+  fi
+fi

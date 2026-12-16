@@ -1,0 +1,183 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# run_after_configure-agent-mcps.sh.tmpl
+# Hook unificado de MCPs, plugins y skills de agentes (SSoT:
+# .chezmoidata/mcp-servers.json + scripts/sync-agent-mcps.py).
+# Corre en cada apply; excluido en clavis-upstream.
+#
+# - Todos los perfiles activos: sincroniza los MCPs declarados en el manifiesto
+#   (alcance global + grupo personal-agents cuando aplica) en AGY, Grok, Cursor
+#   y OpenCode, y protege los directorios/archivos locales de secretos (0700/0600).
+# - Usuarios del grupo personal-agents:
+#   - Grok: plugin tinyfish (xai-org/plugin-marketplace).
+#   - AGY: plugin oficial cloudflare@antigravity-plugins-partners (MCP + 24
+#     skills + reglas Workers) y enlaces de sus skills en ~/.agents/skills/ para
+#     Cursor, OpenCode y futuros agentes (sin chocar con skills-sync).
+#   - CLIs globales en ~/.npm-global: @ticktick/ticktick-cli y cf.
+#   - Regla oficial de cf CLI en ~/.gemini/AGENTS.md y ~/.config/opencode/AGENTS.md
+#     (idempotente, sin sobrescribir instrucciones existentes).
+# ==============================================================================
+set -euo pipefail
+
+home="{{ .chezmoi.homeDir }}"
+user="{{ .chezmoi.username }}"
+source_dir="{{ .chezmoi.sourceDir }}"
+manifest="$source_dir/.chezmoidata/mcp-servers.json"
+sync_script="$source_dir/scripts/sync-agent-mcps.py"
+
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "ERROR: python3 no está disponible para sincronizar MCPs." >&2
+  exit 1
+fi
+
+echo "==> [chezmoi] Sincronizando MCPs declarados para $user..."
+python3 "$sync_script" --manifest "$manifest" --home "$home" --user "$user"
+
+if ! python3 "$sync_script" --manifest "$manifest" --user "$user" --in-group personal-agents; then
+  exit 0
+fi
+
+npm_prefix="$home/.npm-global"
+
+if ! command -v jq >/dev/null 2>&1; then
+  echo "ERROR: jq no está disponible para verificar plugins de agentes." >&2
+  exit 1
+fi
+
+# --- 1. Grok: plugin tinyfish -------------------------------------------------
+if [[ -x "$home/.local/bin/grok" ]]; then
+  GROK_BIN="$home/.local/bin/grok"
+elif command -v grok >/dev/null 2>&1; then
+  GROK_BIN="$(command -v grok)"
+else
+  echo "ERROR: grok no está en PATH ni en $home/.local/bin/grok." >&2
+  exit 1
+fi
+
+if "$GROK_BIN" plugin list --json | jq -e '
+  (if type == "array" then .
+    elif type == "object" then (.plugins // [])
+    else [] end)
+  | any(
+      .name == "tinyfish"
+      or ((.name // "") | test("(^|/)tinyfish$"))
+      or ((.id // "") | test("(^|/)tinyfish$"))
+    )
+' >/dev/null; then
+  echo "==> [chezmoi] Plugin tinyfish de Grok ya instalado."
+else
+  install_err="$("$GROK_BIN" plugin install tinyfish --trust 2>&1)" && install_rc=0 || install_rc=$?
+  if [[ "$install_rc" -ne 0 ]] && grep -F -q 'No marketplace plugin' <<<"$install_err"; then
+    printf '%s\n' "$install_err" >&2
+    "$GROK_BIN" plugin marketplace add xai-org/plugin-marketplace
+    "$GROK_BIN" plugin install tinyfish --trust
+  elif [[ "$install_rc" -ne 0 ]]; then
+    printf '%s\n' "$install_err" >&2
+    exit "$install_rc"
+  else
+    printf '%s\n' "$install_err"
+  fi
+fi
+
+# --- 2. AGY: plugin oficial cloudflare@antigravity-plugins-partners -----------
+AGY_BIN=""
+if [[ -x "$home/.local/bin/agy" ]]; then
+  AGY_BIN="$home/.local/bin/agy"
+elif [[ -x "$home/.local/share/mise/shims/agy" ]]; then
+  AGY_BIN="$home/.local/share/mise/shims/agy"
+elif command -v agy >/dev/null 2>&1; then
+  AGY_BIN="$(command -v agy)"
+fi
+
+if [[ -n "$AGY_BIN" ]]; then
+  if HOME="$home" "$AGY_BIN" plugin list --json | jq -e '
+    (if type == "array" then .
+      elif type == "object" then (.plugins // [])
+      else [] end)
+    | any(.name == "cloudflare")
+  ' >/dev/null; then
+    echo "==> [chezmoi] Plugin cloudflare de AGY ya instalado."
+  else
+    echo "==> [chezmoi] Instalando plugin cloudflare@antigravity-plugins-partners en AGY..."
+    HOME="$home" "$AGY_BIN" plugin install cloudflare@antigravity-plugins-partners
+  fi
+else
+  echo "==> [chezmoi] Aviso: agy no está en PATH; se omite plugin cloudflare de AGY."
+fi
+
+# Enlaza las skills del plugin Cloudflare en ~/.agents/skills/ para Cursor,
+# OpenCode y cualquier otro agente compatible (sin interferir con skills-sync).
+cf_skills_src="$home/.gemini/config/plugins/cloudflare/skills"
+agents_skills_dir="$home/.agents/skills"
+if [[ -d "$cf_skills_src" ]]; then
+  mkdir -p "$agents_skills_dir"
+  linked_cf=0
+  for skill_dir in "$cf_skills_src"/*; do
+    [[ -d "$skill_dir" && -f "$skill_dir/SKILL.md" ]] || continue
+    skill_name="$(basename "$skill_dir")"
+    dest="$agents_skills_dir/$skill_name"
+    if [[ -L "$dest" ]]; then
+      current_target="$(readlink "$dest")"
+      if [[ "$current_target" == "$skill_dir" ]]; then
+        continue
+      fi
+      # Solo actualiza enlaces propios del plugin Cloudflare.
+      if [[ "$current_target" != "$cf_skills_src"/* ]]; then
+        continue
+      fi
+    elif [[ -e "$dest" ]]; then
+      # Respeta directorios reales locales (p. ej. skills versionadas en dotfiles).
+      continue
+    fi
+    ln -sfn "$skill_dir" "$dest"
+    linked_cf=$((linked_cf + 1))
+  done
+  # Limpia enlaces rotos que apuntaban al plugin Cloudflare.
+  for link in "$agents_skills_dir"/*; do
+    [[ -L "$link" && ! -e "$link" ]] || continue
+    target="$(readlink "$link")"
+    case "$target" in
+      "$cf_skills_src"/*) rm -f -- "$link" ;;
+    esac
+  done
+  if (( linked_cf > 0 )); then
+    echo "==> [chezmoi] Enlazadas $linked_cf skills de Cloudflare en $agents_skills_dir."
+  else
+    echo "==> [chezmoi] Skills de Cloudflare ya enlazadas en $agents_skills_dir."
+  fi
+fi
+
+# --- 3. CLIs globales en ~/.npm-global (@ticktick/ticktick-cli y cf) ----------
+if ! command -v npm >/dev/null 2>&1; then
+  echo "ERROR: npm no está en PATH; no se instalan CLIs globales de agentes." >&2
+  exit 1
+fi
+ensure_npm_global() {
+  local pkg="$1"
+  if ! NPM_CONFIG_PREFIX="$npm_prefix" npm ls -g --depth=0 --prefix "$npm_prefix" "$pkg" >/dev/null 2>&1; then
+    mkdir -p "$npm_prefix"
+    NPM_CONFIG_PREFIX="$npm_prefix" npm install -g "$pkg"
+  else
+    echo "==> [chezmoi] CLI $pkg ya está en $npm_prefix."
+  fi
+}
+ensure_npm_global "@ticktick/ticktick-cli"
+ensure_npm_global "cf"
+
+# --- 4. Regla oficial de cf CLI en AGENTS.md de usuario (idempotente) ---------
+cf_rule="When interacting with Cloudflare, use the cf CLI unless the project has a Wrangler configuration file."
+ensure_agents_md_rule() {
+  local target="$1"
+  if [[ -f "$target" ]] && grep -Fqx "$cf_rule" "$target"; then
+    return 0
+  fi
+  mkdir -p "$(dirname "$target")"
+  if [[ -s "$target" ]]; then
+    printf '\n%s\n' "$cf_rule" >> "$target"
+  else
+    printf '%s\n' "$cf_rule" > "$target"
+  fi
+  echo "==> [chezmoi] Regla de cf CLI añadida en $target."
+}
+ensure_agents_md_rule "$home/.gemini/AGENTS.md"
+ensure_agents_md_rule "$home/.config/opencode/AGENTS.md"
