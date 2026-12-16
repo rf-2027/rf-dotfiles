@@ -202,6 +202,7 @@
       "ufw-docker",
       "unzip",
       "vim",
+      "vivaldi",
       "vlc",
       "vlc-plugins-all",
       "visual-studio-code-bin",
@@ -258,11 +259,17 @@
       "firebase-tools-bin",
       "fum-bin",
       "google-chrome",
+      "google-chrome-beta",
+      "google-chrome-canary",
+      "google-chrome-dev",
       "google-cloud-cli",
       "infinitary-bin",
       "libcava",
       "lyricify",
       "maplemono-nf-unhinted",
+      "microsoft-edge-beta-bin",
+      "microsoft-edge-dev-bin",
+      "microsoft-edge-stable-bin",
       "mixtapes-bin",
       "mpvpaper-git",
       "pay-respects-bin",
@@ -271,7 +278,8 @@
       "spicetify-cli",
       "splayer-next-bin",
       "ttf-lxgw-wenkai-screen",
-      "visual-studio-code-insiders-bin"
+      "visual-studio-code-insiders-bin",
+      "vivaldi-snapshot"
     ]
   }
 }
