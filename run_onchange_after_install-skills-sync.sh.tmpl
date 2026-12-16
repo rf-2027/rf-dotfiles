@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Instala y mantiene sincronizadas las skills globales desde robert-flo/skills (rama personal).
+# Clona un repositorio por usuario en ~/.local/share/rf-skills, enlaza las skills en
+# ~/.agents/skills y ~/.claude/skills usando link-skills.sh del propio repo, e instala/activa
+# skills-sync.service + skills-sync.timer (cada 15 min) en ~/.config/systemd/user/.
+# Funciona tanto con bus systemd --user activo como en modo headless (sudo -u <user> -H).
+set -euo pipefail
+
+{{- if or (eq .chezmoi.username "guest") (eq .chezmoi.username "sandbox") }}
+exit 0
+{{- else }}
+
+REPO_URL="${RF_SKILLS_REPO_URL:-https://github.com/robert-flo/skills.git}"
+BRANCH="${RF_SKILLS_BRANCH:-personal}"
+TARGET_HOME="${RF_SKILLS_HOME:-{{ .chezmoi.homeDir }}}"
+CLONE_DIR="${RF_SKILLS_CLONE:-$TARGET_HOME/.local/share/rf-skills}"
+UNIT_DIR="${RF_SKILLS_UNIT_DIR:-$TARGET_HOME/.config/systemd/user}"
+SYSTEMCTL_BIN="${RF_SKILLS_SYSTEMCTL:-systemctl}"
+
+export HOME="$TARGET_HOME"
+export GIT_TERMINAL_PROMPT=0
+
+echo "==> [chezmoi] Configurando skills globales (robert-flo/skills@$BRANCH) para {{ .chezmoi.username }}..."
+
+fail_or_warn() {
+  if [[ "${RF_APPLY_FULL:-0}" == 1 ]]; then
+    echo "==> [chezmoi] ERROR: apply completo (make apply*): $1 (código $2)." >&2
+    exit 1
+  fi
+  echo "==> [chezmoi] Aviso: $1 (código $2); omitiendo para no bloquear chezmoi."
+  exit 0
+}
+
+if ! command -v git >/dev/null 2>&1; then
+  fail_or_warn "git no disponible para instalar skills" 127
+fi
+
+if [[ ! -d "$CLONE_DIR/.git" ]]; then
+  echo "==> [chezmoi] Clonando $REPO_URL ($BRANCH) en $CLONE_DIR..."
+  mkdir -p "$(dirname "$CLONE_DIR")"
+  clone_status=0
+  git clone --quiet --branch "$BRANCH" "$REPO_URL" "$CLONE_DIR" || clone_status=$?
+  if [[ "$clone_status" -ne 0 ]]; then
+    rm -rf "$CLONE_DIR" 2>/dev/null || true
+    fail_or_warn "falló git clone de $REPO_URL ($BRANCH)" "$clone_status"
+  fi
+elif [[ -x "$CLONE_DIR/scripts/skills-sync.sh" ]]; then
+  sync_status=0
+  "$CLONE_DIR/scripts/skills-sync.sh" >/dev/null 2>&1 || sync_status=$?
+  if [[ "$sync_status" -ne 0 ]]; then
+    echo "==> [chezmoi] Aviso: skills-sync.sh devolvió código $sync_status; continuando con el clon existente."
+  fi
+fi
+
+for req in scripts/link-skills.sh scripts/skills-sync.sh systemd/skills-sync.service systemd/skills-sync.timer; do
+  if [[ ! -f "$CLONE_DIR/$req" ]]; then
+    fail_or_warn "falta $req en $CLONE_DIR" 1
+  fi
+done
+
+link_status=0
+link_out="$("$CLONE_DIR/scripts/link-skills.sh" 2>&1)" || link_status=$?
+if [[ "$link_status" -ne 0 ]]; then
+  printf '%s\n' "$link_out" >&2
+  fail_or_warn "link-skills.sh falló en $CLONE_DIR" "$link_status"
+fi
+linked_count="$(grep -c '^linked ' <<<"$link_out" || true)"
+
+# Limpia symlinks rotos que apuntaban a este clon (sin tocar directorios reales ni otros enlaces).
+for dest in "$TARGET_HOME/.claude/skills" "$TARGET_HOME/.agents/skills"; do
+  [[ -d "$dest" ]] || continue
+  for link in "$dest"/* "$dest"/.[!.]*; do
+    [[ -L "$link" ]] || continue
+    [[ -e "$link" ]] && continue
+    target="$(readlink "$link")"
+    case "$target" in
+      "$CLONE_DIR"/*)
+        rm -f -- "$link"
+        ;;
+    esac
+  done
+done
+
+render_service() {
+  local exec="${1//%/%%}" line
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    case "$line" in
+      ExecStart=*) printf 'ExecStart="%s/scripts/skills-sync.sh"\n' "$exec" ;;
+      *) printf '%s\n' "$line" ;;
+    esac
+  done <"$1/systemd/skills-sync.service"
+}
+
+install_unit() {
+  local dest="$UNIT_DIR/$1" content="$2"
+  if [[ -f "$dest" && "$(cat "$dest")" == "$content" ]]; then
+    return 1
+  fi
+  printf '%s\n' "$content" >"$dest"
+  return 0
+}
+
+mkdir -p "$UNIT_DIR" "$UNIT_DIR/timers.target.wants"
+service_content="$(render_service "$CLONE_DIR")"
+timer_content="$(cat "$CLONE_DIR/systemd/skills-sync.timer")"
+
+install_unit "skills-sync.service" "$service_content" || true
+install_unit "skills-sync.timer" "$timer_content" || true
+
+# Asegura habilitación en disco incluso sin bus systemd --user (ej. sudo -u <user> -H).
+ln -sfn "../skills-sync.timer" "$UNIT_DIR/timers.target.wants/skills-sync.timer"
+
+if command -v "$SYSTEMCTL_BIN" >/dev/null 2>&1 && "$SYSTEMCTL_BIN" --user daemon-reload >/dev/null 2>&1; then
+  if ! "$SYSTEMCTL_BIN" --user is-enabled --quiet skills-sync.timer 2>/dev/null || \
+     ! "$SYSTEMCTL_BIN" --user is-active --quiet skills-sync.timer 2>/dev/null; then
+    "$SYSTEMCTL_BIN" --user enable --now skills-sync.timer >/dev/null 2>&1 || true
+  fi
+  echo "==> [chezmoi] Skills sincronizadas ($linked_count enlaces) y skills-sync.timer activo."
+else
+  echo "==> [chezmoi] Skills sincronizadas ($linked_count enlaces); sin bus systemd --user, skills-sync.timer queda habilitado para el próximo login."
+fi
+{{- end }}

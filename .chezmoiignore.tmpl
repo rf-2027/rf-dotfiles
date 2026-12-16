@@ -108,6 +108,7 @@ install-helix-tools.sh
 install-hunk.sh
 install-meslo-glow.sh
 install-opencode.sh
+install-skills-sync.sh
 install-spicetify.sh
 kaku-board-store.sh
 mask-notification-daemons.sh
@@ -219,7 +220,8 @@ t3code-telemetry.sh
 .local/state/omarchy/**
 {{ end }}
 
-# Statusline de Grok: todas las secciones, excepto guest y sandbox
+# Statusline de Grok y skills-sync: todas las secciones, excepto guest y sandbox
 {{ if or (eq .chezmoi.username "guest") (eq .chezmoi.username "sandbox") }}
 .grok/statusline.sh
+install-skills-sync.sh
 {{ end }}
