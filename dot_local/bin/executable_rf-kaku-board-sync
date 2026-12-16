@@ -1,0 +1,236 @@
+#!/usr/bin/env bash
+# Sincroniza el tablero local de KakuBoard hacia kaku-board-data con guardas.
+# Uso: rf-kaku-board-sync [-h|--help]
+#
+# Guardas en orden:
+#   1. Lock exclusivo (flock -n): si ya hay una corrida, sale 0 sin ruido.
+#   2. Clon limpio: frena si hay rebase/merge/stash/HEAD suelto o cambios sin commitear.
+#   3. Remoto al día: frena tras git fetch si origin va adelante.
+#   4. Integridad y cambios: verifica PRAGMA integrity_check y compara volcado canónico.
+#   5. Delega la subida a `make subir` (nunca corre bajar ni sync).
+set -euo pipefail
+
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+  sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+  exit 0
+fi
+
+STORE="${RF_KAKU_BOARD_STORE:-${OPENBOARD_STORE:-/z/kaku-board/OpenBoard.sqlite}}"
+CLONE_DIR="${RF_KAKU_BOARD_SYNC_DIR:-/z/kaku-board-sync}"
+REPO_URL="${RF_KAKU_BOARD_REPO_URL:-git@github.com:robert-flo/kaku-board-data.git}"
+DUMP_NAME="board.sql"
+MAKE_BIN="${RF_KAKU_BOARD_MAKE:-make}"
+NOTIFY_BIN="${RF_KAKU_BOARD_NOTIFY:-notify-send}"
+XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+export XDG_RUNTIME_DIR
+if [[ -z "${DBUS_SESSION_BUS_ADDRESS:-}" && -S "$XDG_RUNTIME_DIR/bus" ]]; then
+  export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+fi
+LOCK_FILE="${RF_KAKU_BOARD_LOCK:-$XDG_RUNTIME_DIR/rf-kaku-board-sync.lock}"
+STATE_DIR="${RF_KAKU_BOARD_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/rf-kaku-board-sync}"
+ALERT_FILE="$STATE_DIR/last-alert"
+
+# Modo estrictamente no interactivo para git y ssh
+export GIT_TERMINAL_PROMPT=0
+export GIT_ASKPASS=/bin/false
+export SSH_ASKPASS=/bin/false
+export SSH_ASKPASS_REQUIRE=never
+export GCM_INTERACTIVE=never
+export GIT_SSH_COMMAND="ssh -o BatchMode=yes"
+
+notify_once() {
+  local key=$1 title=$2 body=$3 prev=""
+  mkdir -p "$STATE_DIR"
+  if [[ -f "$ALERT_FILE" ]]; then
+    prev="$(<"$ALERT_FILE")"
+  fi
+  if [[ "$prev" == "$key" ]]; then
+    return 0
+  fi
+  if ! command -v "$NOTIFY_BIN" >/dev/null 2>&1; then
+    return 0
+  fi
+  # Solo marcar como notificado si la entrega tuvo éxito (bajo linger puede no haber sesión de escritorio).
+  if "$NOTIFY_BIN" -a rf-kaku-board-sync -u critical "$title" "$body"; then
+    printf '%s' "$key" > "$ALERT_FILE"
+  fi
+}
+
+fail_alert() {
+  local key=$1 title=$2 body=$3 msg=$4
+  printf 'rf-kaku-board-sync: %s\n' "$msg" >&2
+  notify_once "$key" "$title" "$body"
+  exit 1
+}
+
+clear_alert() {
+  rm -f "$ALERT_FILE"
+}
+
+# Guarda 1: lock exclusivo sin espera
+mkdir -p "$(dirname "$LOCK_FILE")"
+exec 9>"$LOCK_FILE"
+if ! flock -n 9; then
+  printf 'rf-kaku-board-sync: otra corrida está en curso (%s); omitiendo\n' "$LOCK_FILE"
+  exit 0
+fi
+
+# Verificar existencia de la base local
+if [[ ! -f "$STORE" ]]; then
+  fail_alert "store-missing" \
+    "kaku-board: falta la base local" \
+    "No se encontró $STORE; respaldo cancelado." \
+    "no existe el archivo de base local: $STORE"
+fi
+
+# Crear el clon dedicado automáticamente si aún no existe
+if [[ ! -e "$CLONE_DIR" ]]; then
+  mkdir -p "$(dirname "$CLONE_DIR")"
+  if ! git clone --quiet "$REPO_URL" "$CLONE_DIR" </dev/null; then
+    rm -rf "$CLONE_DIR"
+    fail_alert "clone-failed" \
+      "kaku-board: error al clonar kaku-board-data" \
+      "No se pudo clonar $REPO_URL en $CLONE_DIR; revisá red o SSH." \
+      "falló git clone de $REPO_URL en $CLONE_DIR"
+  fi
+fi
+
+if [[ ! -d "$CLONE_DIR/.git" && ! -f "$CLONE_DIR/.git" ]]; then
+  fail_alert "clone-invalid" \
+    "kaku-board: clon inválido" \
+    "$CLONE_DIR existe pero no contiene .git." \
+    "$CLONE_DIR existe pero no es un clon git válido"
+fi
+
+# Guarda 2: clon limpio (antes de hacer fetch o tocar archivos)
+if ! git_dir="$(git -C "$CLONE_DIR" rev-parse --git-dir 2>/dev/null)"; then
+  fail_alert "clone-invalid" \
+    "kaku-board: clon inválido" \
+    "$CLONE_DIR no es un repositorio git válido." \
+    "$CLONE_DIR no es un repositorio git válido"
+fi
+if [[ "$git_dir" != /* ]]; then
+  git_dir="$CLONE_DIR/$git_dir"
+fi
+
+for marker in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD; do
+  if [[ -e "$git_dir/$marker" ]]; then
+    fail_alert "dirty-in-progress" \
+      "kaku-board: clon con operación a medias" \
+      "Se detectó $marker en $CLONE_DIR. Resolvé git antes de reanudar el respaldo." \
+      "operación git en curso ($marker) en $CLONE_DIR; abortando"
+  fi
+done
+
+if ! git -C "$CLONE_DIR" symbolic-ref --quiet HEAD >/dev/null 2>&1; then
+  fail_alert "detached-head" \
+    "kaku-board: HEAD suelto en el clon" \
+    "$CLONE_DIR está en detached HEAD. Volvé a una rama antes de sincronizar." \
+    "HEAD suelto en $CLONE_DIR; abortando"
+fi
+
+if [[ -n "$(git -C "$CLONE_DIR" diff --name-only --diff-filter=U)" ]]; then
+  fail_alert "dirty-unmerged" \
+    "kaku-board: conflictos pendientes en el clon" \
+    "Hay rutas sin fusionar en $CLONE_DIR; respaldo detenido." \
+    "archivos con conflicto sin resolver en $CLONE_DIR; abortando"
+fi
+
+if [[ -n "$(git -C "$CLONE_DIR" stash list)" ]]; then
+  fail_alert "dirty-stash" \
+    "kaku-board: stash pendiente en el clon" \
+    "$CLONE_DIR tiene entradas en git stash. Limpialo manualmente antes de sincronizar." \
+    "hay stash pendiente en $CLONE_DIR; abortando"
+fi
+
+if [[ -n "$(git -C "$CLONE_DIR" status --porcelain -- "$DUMP_NAME")" ]] ||
+   [[ -n "$(git -C "$CLONE_DIR" status --porcelain --untracked-files=no)" ]]; then
+  fail_alert "dirty-worktree" \
+    "kaku-board: cambios sin commitear en el clon" \
+    "$CLONE_DIR tiene cambios pendientes en $DUMP_NAME o archivos versionados." \
+    "hay cambios sin commitear en $CLONE_DIR; abortando"
+fi
+
+# Guarda 3: git fetch y verificar que origin no vaya adelante
+branch="$(git -C "$CLONE_DIR" symbolic-ref --short HEAD 2>/dev/null || true)"
+if git -C "$CLONE_DIR" rev-parse --abbrev-ref --symbolic-full-name '@{u}' >/dev/null 2>&1; then
+  upstream='@{u}'
+else
+  upstream="origin/$branch"
+fi
+
+if ! git -C "$CLONE_DIR" fetch --quiet </dev/null; then
+  fail_alert "fetch-failed" \
+    "kaku-board: sin conexión con origin" \
+    "git fetch falló en $CLONE_DIR; revisá red o SSH." \
+    "git fetch falló en $CLONE_DIR"
+fi
+
+behind=0
+ahead=0
+if git -C "$CLONE_DIR" rev-parse --verify --quiet "$upstream" >/dev/null 2>&1; then
+  behind="$(git -C "$CLONE_DIR" rev-list --count "HEAD..$upstream")"
+  ahead="$(git -C "$CLONE_DIR" rev-list --count "$upstream..HEAD")"
+fi
+if (( behind > 0 )); then
+  fail_alert "remote-ahead" \
+    "kaku-board: origin tiene cambios más nuevos" \
+    "Hay $behind commit(s) nuevos en $upstream. Revisá $CLONE_DIR manualmente antes de sincronizar." \
+    "$upstream va $behind commit(s) adelante de $CLONE_DIR; no se sube automáticamente"
+fi
+
+# Guarda 4: integridad de SQLite y detección de cambios con volcado canónico
+integrity=""
+if ! integrity="$(sqlite3 -cmd ".timeout 5000" "$STORE" "PRAGMA integrity_check;" 2>&1)" ||
+   [[ "$integrity" != "ok" ]]; then
+  fail_alert "db-corrupt" \
+    "kaku-board: base dañada" \
+    "PRAGMA integrity_check falló en $STORE; respaldo abortado sin empujar." \
+    "PRAGMA integrity_check falló en $STORE: $integrity"
+fi
+
+tmp_dump="$(mktemp "${TMPDIR:-/tmp}/rf-kaku-board-sync.XXXXXX.sql")"
+trap 'rm -f "$tmp_dump"' EXIT
+dump_ok=0
+if sqlite3 -cmd ".timeout 5000" "$STORE" ".dump" >"$tmp_dump" 2>/dev/null &&
+   uv="$(sqlite3 -cmd ".timeout 5000" "$STORE" "PRAGMA user_version;" 2>/dev/null)" &&
+   [[ -n "$uv" ]] &&
+   printf 'PRAGMA user_version=%s;\n' "$uv" >>"$tmp_dump"; then
+  dump_ok=1
+fi
+if [[ "$dump_ok" -ne 1 || ! -s "$tmp_dump" ]] || ! grep -q '^COMMIT;' "$tmp_dump"; then
+  fail_alert "dump-failed" \
+    "kaku-board: error al volcar la base" \
+    "El volcado de $STORE falló o quedó incompleto." \
+    "no se pudo generar un volcado válido de $STORE"
+fi
+
+if [[ -f "$CLONE_DIR/$DUMP_NAME" ]] && cmp -s "$CLONE_DIR/$DUMP_NAME" "$tmp_dump"; then
+  if (( ahead > 0 )); then
+    if ! git -C "$CLONE_DIR" push --quiet </dev/null; then
+      fail_alert "push-failed" \
+        "kaku-board: falló el push pendiente" \
+        "No se pudo empujar $ahead commit(s) pendiente(s) en $CLONE_DIR; revisá red o SSH." \
+        "git push falló al empujar $ahead commit(s) pendiente(s) en $CLONE_DIR"
+    fi
+    clear_alert
+    printf 'rf-kaku-board-sync: %s commit(s) pendiente(s) sincronizado(s) (%s)\n' "$ahead" "$CLONE_DIR"
+    exit 0
+  fi
+  printf 'rf-kaku-board-sync: sin cambios en %s\n' "$STORE"
+  clear_alert
+  exit 0
+fi
+
+# Paso 5: delegar el volcado, commit y push a make subir
+if ! "$MAKE_BIN" --no-print-directory -C "$CLONE_DIR" subir \
+     "STORE=$STORE" "DUMP=$DUMP_NAME" "SQLITE3=sqlite3" </dev/null; then
+  fail_alert "subir-failed" \
+    "kaku-board: falló el respaldo" \
+    "make subir falló en $CLONE_DIR; revisá journalctl." \
+    "make subir falló en $CLONE_DIR"
+fi
+
+clear_alert
+printf 'rf-kaku-board-sync: tablero sincronizado correctamente (%s)\n' "$CLONE_DIR"
+exit 0
