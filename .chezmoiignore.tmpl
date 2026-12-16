@@ -19,6 +19,11 @@ backups/**
 .local/share/clavis/wallpapers/video
 {{ end }}
 
+# Solo fijar sourceDir = /z/rf-dotfiles si existe la copia central en esta máquina
+{{ if not (stat "/z/rf-dotfiles/.chezmoiignore.tmpl") }}
+.config/chezmoi/chezmoi.toml
+{{ end }}
+
 # Auto-detect profile based on username or CHEZMOI_PROFILE
 {{- $profile := env "CHEZMOI_PROFILE" -}}
 {{- if not $profile -}}
@@ -128,6 +133,7 @@ t3code-telemetry.sh
 .config/bottom/**
 .config/btop/**
 .config/cava/**
+.config/chezmoi/**
 .config/elio/**
 .config/fastfetch/**
 .config/fcitx5/**

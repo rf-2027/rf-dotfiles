@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# dots — Atajo rápido para traer y aplicar rf-dotfiles solo al usuario actual.
+#
+# Por defecto (modo directo):
+#   1. Actualiza /z/rf-dotfiles con `git pull --ff-only` si el árbol está limpio.
+#   2. Ejecuta `chezmoi apply --source=/z/rf-dotfiles` solo para el usuario actual.
+# ==============================================================================
+set -euo pipefail
+
+CHEZMOI_BIN="${CHEZMOI_BIN:-chezmoi}"
+GIT_BIN="${GIT_BIN:-git}"
+MAKE_BIN="${MAKE_BIN:-make}"
+GIT_REMOTE="${RF_DOTFILES_REMOTE:-origin}"
+GIT_BRANCH="${RF_DOTFILES_BRANCH:-master}"
+
+usage() {
+  cat <<'EOF'
+Uso: dots [opciones] [subcomando]
+
+Sin subcomando (apply directo solo para tu usuario):
+  Actualiza /z/rf-dotfiles (`git pull --ff-only` si está limpio) y corre
+  `chezmoi apply --source=/z/rf-dotfiles` solo en tu $HOME.
+
+Opciones de apply:
+  -f, --force       Pasa --force a chezmoi apply (el repo gana sin preguntar)
+  -n, --no-pull     Omite git pull y aplica la copia actual en disco
+      --dry-run     Previsualiza cambios sin tocar red ni escribir archivos
+  -h, --help        Muestra esta ayuda
+
+Subcomandos (sin tener que hacer cd a /z/rf-dotfiles):
+  diff              Muestra el diff completo contra tu $HOME
+  status            Lista archivos/scripts pendientes en tu $HOME
+  lose              Muestra archivos locales que un apply pisaría
+  morning           Tablero rápido (commit, perfil, sudo, lose, scripts)
+  safe              Aplica solo si no hay cambios locales que perder
+  pull              Actualiza /z/rf-dotfiles sin aplicar
+  source            Imprime la ruta de la fuente usada
+
+Variables opcionales:
+  RF_DOTFILES_SOURCE  Sobrescribe la ruta del repo (por defecto: /z/rf-dotfiles)
+EOF
+}
+
+resolve_source() {
+  local candidate
+  if [[ -n "${RF_DOTFILES_SOURCE:-}" ]]; then
+    if [[ -f "$RF_DOTFILES_SOURCE/.chezmoiignore.tmpl" ]]; then
+      printf '%s\n' "$RF_DOTFILES_SOURCE"
+      return 0
+    fi
+    printf 'ERROR: RF_DOTFILES_SOURCE=%s no es un clon válido de rf-dotfiles.\n' "$RF_DOTFILES_SOURCE" >&2
+    return 1
+  fi
+
+  if [[ -f "/z/rf-dotfiles/.chezmoiignore.tmpl" ]]; then
+    printf '%s\n' "/z/rf-dotfiles"
+    return 0
+  fi
+
+  candidate="$("$CHEZMOI_BIN" source-path 2>/dev/null || true)"
+  if [[ -n "$candidate" && -f "$candidate/.chezmoiignore.tmpl" ]]; then
+    printf '%s\n' "$(readlink -f -- "$candidate")"
+    return 0
+  fi
+
+  printf 'ERROR: no se encontró /z/rf-dotfiles ni una fuente válida de chezmoi.\n' >&2
+  return 1
+}
+
+pull_source() {
+  local source="$1"
+  if ! "$GIT_BIN" -C "$source" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    return 0
+  fi
+  if [[ -n "$("$GIT_BIN" -C "$source" status --porcelain 2>/dev/null || true)" ]]; then
+    printf '==> [dots] Aviso: %s tiene cambios sin commit; se omite git pull y se aplica la copia local.\n' "$source" >&2
+    return 0
+  fi
+  printf '==> [dots] Actualizando %s (%s/%s)...\n' "$source" "$GIT_REMOTE" "$GIT_BRANCH"
+  "$GIT_BIN" -C "$source" pull --ff-only "$GIT_REMOTE" "$GIT_BRANCH"
+}
+
+main() {
+  local force=0
+  local do_pull=1
+  local dry_run=0
+  local subcmd=""
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -f|--force)
+        force=1
+        ;;
+      -n|--no-pull)
+        do_pull=0
+        ;;
+      -nf|-fn)
+        do_pull=0
+        force=1
+        ;;
+      --dry-run|--dry)
+        dry_run=1
+        do_pull=0
+        ;;
+      -h|--help)
+        usage
+        return 0
+        ;;
+      diff|status|lose|morning|safe|pull|source)
+        if [[ -n "$subcmd" ]]; then
+          printf 'ERROR: subcomando extra no esperado: %s\n' "$1" >&2
+          return 2
+        fi
+        subcmd="$1"
+        ;;
+      *)
+        printf 'ERROR: opción o subcomando desconocido: %s\n\n' "$1" >&2
+        usage >&2
+        return 2
+        ;;
+    esac
+    shift
+  done
+
+  local source
+  source="$(resolve_source)"
+
+  case "$subcmd" in
+    source)
+      printf '%s\n' "$source"
+      return 0
+      ;;
+    status)
+      exec "$CHEZMOI_BIN" status --source="$source"
+      ;;
+    diff|lose|morning|safe|pull)
+      exec "$MAKE_BIN" -C "$source" --no-print-directory "$subcmd"
+      ;;
+    "")
+      if (( do_pull )); then
+        pull_source "$source"
+      fi
+      local -a apply_args=(apply "--source=$source")
+      if (( force )); then
+        apply_args+=(--force)
+      fi
+      if (( dry_run )); then
+        apply_args+=(--dry-run --verbose)
+      fi
+      printf '==> [dots] Aplicando dotfiles para %s desde %s...\n' "${USER:-$(id -un)}" "$source"
+      exec "$CHEZMOI_BIN" "${apply_args[@]}"
+      ;;
+  esac
+}
+
+main "$@"
