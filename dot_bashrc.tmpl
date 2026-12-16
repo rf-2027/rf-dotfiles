@@ -5,6 +5,8 @@ export T3CODE_OTEL_SDK_DISABLED=true
 {{- if or (and $kakuProfile (ne $kakuProfile "clavis-upstream")) (and (not $kakuProfile) (and (ne .chezmoi.username "niri-upstream") (ne .chezmoi.username "niri-haku"))) }}
 # KakuBoard: almacén SQLite compartido multi-usuario en cualquier bash.
 export OPENBOARD_STORE=/z/kaku-board/OpenBoard.sqlite
+# Navegador por defecto (Google Chrome estable). Coincide con Exec= de google-chrome.desktop.
+export BROWSER=google-chrome-stable
 {{- end }}
 {{- if and (ne .chezmoi.username "niri-upstream") (ne .chezmoi.username "niri-haku") }}
 # Omarchy environment (OMARCHY_PATH + PATH), needed even for non-interactive shells

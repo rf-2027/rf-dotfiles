@@ -100,6 +100,7 @@ configure-agy-statusline.sh
 configure-cursor-attribution.sh
 configure-cursor-statusline.sh
 configure-grok-statusline.sh
+default-browser.sh
 enable-rf-stack-update.sh
 enable-tailscaled.sh
 install-brief-table.sh
@@ -192,7 +193,8 @@ t3code-telemetry.sh
 .config/systemd/user/rf-stack-update.timer
 .config/systemd/user/timers.target.wants/**
 
-# environment.d: solo entorno de sesión; fuera t3code, mpvpaper, xdg-menu y kaku-board
+# environment.d: solo entorno de sesión; fuera default-browser, t3code, mpvpaper, xdg-menu y kaku-board
+.config/environment.d/10-default-browser.conf
 .config/environment.d/40-xdg-menu.conf
 .config/environment.d/90-kaku-board.conf
 .config/environment.d/clavis-mpvpaper.conf

@@ -3,6 +3,9 @@
 # KakuBoard: almacén SQLite compartido multi-usuario (también con ZDOTDIR activo).
 export OPENBOARD_STORE=/z/kaku-board/OpenBoard.sqlite
 
+# Navegador por defecto (Google Chrome estable). Coincide con Exec= de google-chrome.desktop.
+export BROWSER=google-chrome-stable
+
 # Load all modular configuration files in conf.d/
 for file in "${ZDOTDIR:-$HOME/.config/zsh}/conf.d/"*.zsh(N); do
   [ -r "$file" ] && source "$file"

@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Propaga BROWSER=google-chrome-stable en la sesión actual y en
+# /etc/environment.d/10-default-browser.conf para todas las sesiones gráficas
+# y de usuario (incluidos perfiles que ignoran ~/.config/environment.d).
+# Idempotente: no reescribe si ya coincide.
+# 10-default-browser.conf hash: {{ include "dot_config/environment.d/10-default-browser.conf" | sha256sum }}
+set -euo pipefail
+
+browser_bin='google-chrome-stable'
+env_file="${DEFAULT_BROWSER_ENV_FILE:-/etc/environment.d/10-default-browser.conf}"
+env_dir="$(dirname "$env_file")"
+
+# Refrescar la sesión gráfica viva (systemd --user y D-Bus) si existe.
+if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+  systemctl --user set-environment "BROWSER=$browser_bin" 2>/dev/null || true
+fi
+if command -v dbus-update-activation-environment >/dev/null 2>&1 && [[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" || -S "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/bus" ]]; then
+  dbus-update-activation-environment --systemd "BROWSER=$browser_bin" 2>/dev/null || true
+fi
+
+if [[ $EUID -eq 0 ]]; then
+  sudo_cmd=()
+elif sudo -n true 2>/dev/null; then
+  sudo_cmd=(sudo)
+elif [[ "${RF_APPLY_FULL:-0}" == 1 ]]; then
+  echo "==> [chezmoi] ERROR: default-browser sin sudo." >&2
+  exit 1
+else
+  echo "==> [chezmoi] Sin sudo: $env_file queda para el próximo apply con sudo."
+  exit 0
+fi
+
+tmp="$(mktemp)"
+trap 'rm -f "$tmp"' EXIT
+printf 'BROWSER=%s\n' "$browser_bin" >"$tmp"
+
+"${sudo_cmd[@]}" install -d -m 755 "$env_dir"
+if [[ ! -f "$env_file" ]] || ! cmp -s "$tmp" "$env_file"; then
+  "${sudo_cmd[@]}" install -m 644 "$tmp" "$env_file"
+  echo "==> [chezmoi] $env_file"
+else
+  echo "==> [chezmoi] $env_file ya estaba"
+fi

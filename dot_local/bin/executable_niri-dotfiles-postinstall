@@ -55,10 +55,10 @@ apply_gsettings() {
     gsettings set org.gnome.desktop.interface color-scheme "$color_scheme"
     gsettings set org.gnome.desktop.wm.preferences button-layout 'close,minimize,maximize:'
     if command -v xdg-settings >/dev/null; then
-        xdg-settings set default-web-browser zen.desktop 2>/dev/null || true
+        env -u BROWSER xdg-settings set default-web-browser google-chrome.desktop 2>/dev/null || true
     fi
     if command -v xdg-mime >/dev/null; then
-        xdg-mime default zen.desktop x-scheme-handler/http x-scheme-handler/https text/html text/xml application/xhtml+xml 2>/dev/null || true
+        xdg-mime default google-chrome.desktop x-scheme-handler/http x-scheme-handler/https text/html text/xml application/xhtml+xml 2>/dev/null || true
     fi
 }
 
