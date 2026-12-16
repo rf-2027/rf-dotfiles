@@ -231,16 +231,13 @@
       "zsh"
     ],
     "personal": [
-      "clavis-fish-theme",
       "grok-bot",
       "herdr",
       "kaku-board",
       "kaku-herdr",
       "monocode-git",
-      "openboard-git",
-      "prompt",
+      "openboard",
       "ravn-git-bare-clone",
-      "ravn-git-launcher",
       "ravn-home-common",
       "ravn-home-niri",
       "ravn-omarchy-overlay",
