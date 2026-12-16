@@ -480,7 +480,9 @@ sync_one_repo() {
     return 0
   fi
 
-  local -a wt_cmd=("$WT_BIN" clone -b "$BARE_HOME" -w "$WORKTREES_HOME")
+  # Desactivar rename-migrate en sync masivo (ravn-wt >= 0.3.5) para evitar O(N²)
+  # consultas a GitHub API al clonar decenas de repos del mismo dueño.
+  local -a wt_cmd=(env RAVN_WT_NO_RENAME_MIGRATE=1 "$WT_BIN" clone -b "$BARE_HOME" -w "$WORKTREES_HOME")
   (( NO_PRUNE == 1 )) && wt_cmd+=(--no-prune)
   wt_cmd+=("$spec")
 
@@ -543,8 +545,10 @@ cmd_status() {
   fi
   if command -v systemctl >/dev/null 2>&1; then
     local timer_state svc_state
-    timer_state="$(systemctl --user is-active rf-repos-sync.timer 2>/dev/null || echo inactive)"
-    svc_state="$(systemctl --user is-active rf-repos-sync.service 2>/dev/null || echo inactive)"
+    timer_state="$(systemctl --user is-active rf-repos-sync.timer 2>/dev/null || true)"
+    svc_state="$(systemctl --user is-active rf-repos-sync.service 2>/dev/null || true)"
+    timer_state="${timer_state:-inactive}"
+    svc_state="${svc_state:-inactive}"
     printf '  Timer user:   %s (service: %s)\n' "$timer_state" "$svc_state"
   fi
 }
