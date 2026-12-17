@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# run_after_seed-vscode-config.sh.tmpl
+# Siembra la configuración de VS Code desde el clon local de cursor-config.
+#
+# - Corre en fase `after` en cada apply (`run_after`, no `run_onchange`): si un
+#   sembrado queda a medias, el próximo apply lo reintenta.
+# - Solo actúa en el apply de `niri`; guest, sandbox y el resto de usuarios
+#   salen con 0 sin tocar nada.
+# - Idempotente por usuario: el marcador
+#   `~/.local/state/rf-dotfiles/seed-vscode.done` indica que ya quedó sembrado.
+# - Usa el clon local de cursor-config (`git pull --ff-only`) o lo clona con
+#   `ravn-wt`, y desde ahí corre su `install_vscode_config.sh` con la URL del
+#   repositorio. cursor-config sigue siendo la fuente de la configuración.
+# ==============================================================================
+set -euo pipefail
+
+{{- if ne .chezmoi.username "niri" }}
+# Solo el apply de niri siembra; ningún otro usuario toca nada.
+exit 0
+{{- else }}
+
+REPO_URL="${VSCODE_SEED_REPO_URL:-https://github.com/robert-flo/cursor-config.git}"
+CLONE_DIR="${VSCODE_SEED_CLONE_DIR:-/z-home-repos/repos/cursor-config/main}"
+WT_BIN="${VSCODE_SEED_WT_BIN:-ravn-wt}"
+INSTALLER="install_vscode_config.sh"
+MARKER="$HOME/.local/state/rf-dotfiles/seed-vscode.done"
+
+fail_or_warn() {
+  local msg="$1"
+  if [[ "${RF_APPLY_FULL:-0}" == "1" ]]; then
+    echo "==> [chezmoi] ERROR: $msg" >&2
+    exit 1
+  fi
+  echo "==> [chezmoi] Aviso: $msg" >&2
+  exit 0
+}
+
+# 1. Idempotencia: marcador de sembrado por usuario
+if [[ -f "$MARKER" ]]; then
+  echo "==> [chezmoi] VS Code ya sembrado ($MARKER); omitiendo."
+  exit 0
+fi
+
+# 2. Clon local de cursor-config; si no existe, clonarlo con ravn-wt
+if [[ ! -d "$CLONE_DIR/.git" ]]; then
+  if ! command -v "$WT_BIN" >/dev/null 2>&1; then
+    fail_or_warn "no existe $CLONE_DIR y '$WT_BIN' no está en PATH para clonar $REPO_URL."
+  fi
+  echo "==> [chezmoi] Clonando cursor-config con $WT_BIN..."
+  if ! "$WT_BIN" clone "$REPO_URL"; then
+    fail_or_warn "falló '$WT_BIN clone $REPO_URL' (verifica red/SSH)."
+  fi
+fi
+
+# 3. Traer lo último de cursor-config sin merges ni rebases
+if ! git -C "$CLONE_DIR" pull --ff-only; then
+  fail_or_warn "falló 'git -C $CLONE_DIR pull --ff-only'."
+fi
+
+if [[ ! -x "$CLONE_DIR/$INSTALLER" ]]; then
+  fail_or_warn "no existe $CLONE_DIR/$INSTALLER."
+fi
+
+# 4. Sembrar; el marcador solo se escribe si el instalador termina en 0
+if ! "$CLONE_DIR/$INSTALLER" "$REPO_URL"; then
+  fail_or_warn "falló $INSTALLER (sin marcador; se reintenta en el próximo apply)."
+fi
+
+mkdir -p "$(dirname "$MARKER")"
+date -Is > "$MARKER"
+echo "==> [chezmoi] VS Code sembrado ($MARKER)."
+{{- end }}
