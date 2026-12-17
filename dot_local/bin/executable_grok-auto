@@ -1,0 +1,22 @@
+#!/bin/bash
+set -euo pipefail
+
+TARGET="grok"
+SELF="${BASH_SOURCE[0]}"
+BIN=""
+
+if [[ -n "${PATH:-}" ]]; then
+  while IFS= read -r candidate; do
+    [[ -f "$candidate" && -x "$candidate" ]] || continue
+    [[ "$candidate" -ef "$SELF" ]] && continue
+    BIN="$candidate"
+    break
+  done < <(type -aP "$TARGET" 2>/dev/null || true)
+fi
+
+if [[ -z "$BIN" ]]; then
+  printf '%s: no se encontró el binario %s en PATH\n' "${SELF##*/}" "$TARGET" >&2
+  exit 127
+fi
+
+exec "$BIN" --permission-mode bypassPermissions "$@"

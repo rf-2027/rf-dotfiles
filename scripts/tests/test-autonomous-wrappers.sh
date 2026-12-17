@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # test-autonomous-wrappers.sh — Verifica los wrappers de modo autónomo en
-# dot_local/bin/ (p. ej. opencode-auto) y su entrega vía chezmoi.
+# dot_local/bin/ (p. ej. opencode-auto, grok-auto) y su entrega vía chezmoi.
 # Sandboxes: no toca $HOME ni /z/rf-dotfiles ni la red.
 # ==============================================================================
 set -euo pipefail
@@ -249,6 +249,7 @@ test_wrapper() {
 }
 
 test_wrapper "opencode-auto" "opencode" --auto
+test_wrapper "grok-auto" "grok" --permission-mode bypassPermissions
 
 printf '\n%d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]
