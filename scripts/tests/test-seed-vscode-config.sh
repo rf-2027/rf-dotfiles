@@ -23,6 +23,12 @@
 # - Sin marcador si crecieron las extensiones fallidas; el próximo apply reintenta.
 # - Multi-usuario: siembra a niri directo y a niri-classic con sudo -u ... -H,
 #   con homes resueltos por getent passwd; guest y sandbox no tocan nada.
+# - CWD heredado no legible para el usuario objetivo: siembra igual (el snippet
+#   se mueve a un directorio neutral).
+# - Clon sin credenciales: rewrite local (GIT_CONFIG_*) resuelto al clon de
+#   cursor-config y remote registrado en https.
+# - Log de extensiones compartido con dueño previo: cada usuario usa el suyo en
+#   su HOME y dos sembrados seguidos no se pisan.
 # - Sin sudo avisa y sale 0; con RF_APPLY_FULL=1 falla.
 # - AGENTS.md documenta el hook y su prueba.
 # ==============================================================================
@@ -39,10 +45,11 @@ pass() { PASS_COUNT=$((PASS_COUNT + 1)); printf '  [PASS] %s\n' "$1"; }
 fail() { FAIL_COUNT=$((FAIL_COUNT + 1)); printf '  [FAIL] %s\n' "$1" >&2; }
 check() { local d="$1"; shift; if "$@"; then pass "$d"; else fail "$d"; fi; }
 
-for tool in chezmoi bash; do
+for tool in chezmoi bash git; do
   command -v "$tool" >/dev/null || { echo "falta $tool" >&2; exit 1; }
 done
 ID_BIN="$(command -v id)"
+REAL_GIT="$(command -v git)"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -59,8 +66,8 @@ if [ -f "$HOOK_TMPL" ]; then
   chmod +x "$WORK/hook.sh"
   check "hook renderiza sin placeholders" [ -z "$(grep -F '{{' "$WORK/hook.sh" || true)" ]
   check "hook inicia con shebang bash" [ "$(head -n 1 "$WORK/hook.sh")" = '#!/usr/bin/env bash' ]
-  check "hook renderizado sin el literal niri-classic" \
-    [ -z "$(grep -F 'niri-classic' "$WORK/hook.sh" || true)" ]
+  check "hook sin el literal niri-classic" \
+    [ -z "$(grep -F 'niri-classic' "$HOOK_TMPL" 2>/dev/null || true)" ]
   check "hook pasa bash -n" bash -n "$WORK/hook.sh"
   if command -v shellcheck >/dev/null 2>&1; then
     check "hook pasa shellcheck" shellcheck "$WORK/hook.sh"
@@ -96,15 +103,48 @@ if [ -x "$WORK/hook.sh" ]; then
   # configuración en el HOME real de la corrida y puede fallar a pedido.
   cat > "$TEMPLATE_REPO/install_vscode_config.sh" <<'EOF'
 #!/usr/bin/env bash
-printf 'installer HOME=%s args=%s\n' "$HOME" "$*" >> "${FAKE_CALL_LOG}"
+printf 'installer HOME=%s args=%s cwd=%s\n' "$HOME" "$*" "$PWD" >> "${FAKE_CALL_LOG}"
+# El find del instalador real aborta si el CWD heredado no es legible.
+if [[ ! -r "$PWD" ]]; then
+  echo "find: Failed to restore initial working directory $PWD: Permission denied" >&2
+  exit 1
+fi
 if [[ "${FAKE_INSTALLER_FAIL:-0}" == "1" ]]; then
   echo "instalador: fallo simulado" >&2
   exit 1
+fi
+# Clon como el instalador real: sin credenciales la URL https pide usuario;
+# el rewrite local del hook la resuelve al clon de cursor-config.
+if [[ "${FAKE_CLONE_CHECK:-0}" == "1" && "$HOME" == "${FAKE_HOMES}/niri-classic" ]]; then
+  clone="$HOME/.cache/vscode-clone"
+  rm -rf "$clone"
+  if [[ "${GIT_CONFIG_COUNT:-0}" -lt 1 \
+        || "${GIT_CONFIG_KEY_0:-}" != "url.file://${FAKE_CLONE_DIR}.insteadOf" \
+        || "${GIT_CONFIG_VALUE_0:-}" != "$1" ]]; then
+    echo "fatal: could not read Username for 'https://github.com': No such device or address" >&2
+    exit 1
+  fi
+  "$FAKE_REAL_GIT" clone -q "$1" "$clone" || exit 1
+  mkdir -p "$HOME/.config/Code/User"
+  "$FAKE_REAL_GIT" -C "$HOME/.config/Code/User" init -q
+  "$FAKE_REAL_GIT" -C "$HOME/.config/Code/User" remote add origin "$1" 2>/dev/null \
+    || "$FAKE_REAL_GIT" -C "$HOME/.config/Code/User" remote set-url origin "$1"
 fi
 mkdir -p "$HOME/.config/Code/User"
 printf '{"editor.fontSize": 13}\n' > "$HOME/.config/Code/User/settings.json"
 printf '[{"key":"ctrl+k","command":"workbench.action.files.openFile"}]\n' \
   > "$HOME/.config/Code/User/keybindings.json"
+# Log de extensiones compartido, como lo redirige el instalador real: si no
+# puede truncarlo, cada extensión cuenta como fallida.
+if [[ -n "${FAKE_EXT_LOG:-}" ]]; then
+  if : > "$FAKE_EXT_LOG" 2>/dev/null; then
+    printf 'run=%s\n' "$HOME" >> "$FAKE_EXT_LOG"
+  else
+    mkdir -p "$HOME/.config/Code/User/backups"
+    printf '== extension fallida (log ajeno) ==\n' \
+      >> "$HOME/.config/Code/User/backups/extensiones_fallidas.log"
+  fi
+fi
 if [[ "${FAKE_EXT_FAIL:-0}" == "1" ]]; then
   mkdir -p "$HOME/.config/Code/User/backups"
   printf '%s\n' "== extension fallida simulada ==" \
@@ -199,10 +239,18 @@ EOF
   cat > "$WORK/bin/rm" <<'EOF'
 #!/usr/bin/env bash
 # Stub de rm: la primera vez que se pide borrar el directorio temporal
-# (resto de otro usuario) falla y deja que el hook recurra a sudo.
+# (resto de otro usuario) falla y deja que el hook recurra a sudo; lo mismo
+# para el log de extensiones, solo en el caso que activa FAKE_RM_EXT_BLOCK.
 if [[ "$*" == *"${FAKE_TEMP_SEED}"* && ! -e "${FAKE_RM_FLAG}" ]]; then
   printf 'rm-bloqueado %s\n' "$*" >> "${FAKE_CALL_LOG}"
   : > "${FAKE_RM_FLAG}"
+  echo "rm: permiso denegado (simulado)" >&2
+  exit 1
+fi
+if [[ "${FAKE_RM_EXT_BLOCK:-0}" == "1" && "$*" == *"${FAKE_EXT_LOG}"* \
+      && ! -e "${FAKE_RM_EXT_FLAG}" ]]; then
+  printf 'rm-bloqueado-ext %s\n' "$*" >> "${FAKE_CALL_LOG}"
+  : > "${FAKE_RM_EXT_FLAG}"
   echo "rm: permiso denegado (simulado)" >&2
   exit 1
 fi
@@ -212,6 +260,7 @@ EOF
     "$WORK/bin/getent" "$WORK/bin/rm" "$WORK/bin/id" "$WORK/bin-sudo/sudo"
   mkdir -p "$WORK/code-running"
   TEMP_SEED="$WORK/tmp/vscode_config_setup"
+  EXT_LOG="$WORK/extension_install_err.log"
 
   # Vacío a propósito (VSCODE_SEED_TARGET_USERS="") resuelve los usuarios
   # desde el grupo personal-agents del manifiesto; sin la variable, niri.
@@ -228,12 +277,18 @@ EOF
       FAKE_SUDO_FAIL="${FAKE_SUDO_FAIL:-0}" \
       FAKE_TEMP_SEED="$TEMP_SEED" \
       FAKE_RM_FLAG="$WORK/rm-bloqueado" \
+      FAKE_EXT_LOG="$EXT_LOG" \
+      FAKE_REAL_GIT="$REAL_GIT" \
+      FAKE_CLONE_CHECK="${FAKE_CLONE_CHECK:-0}" \
+      FAKE_RM_EXT_BLOCK="${FAKE_RM_EXT_BLOCK:-0}" \
+      FAKE_RM_EXT_FLAG="$WORK/rm-ext-bloqueado" \
       VSCODE_SEED_TARGET_USERS="${VSCODE_SEED_TARGET_USERS-niri}" \
       VSCODE_SEED_MANIFEST="${VSCODE_SEED_MANIFEST:-$HOOK_MANIFEST}" \
       FAKE_CODE_RUNNING_DIR="$WORK/code-running" \
       FAKE_CODE_STARTS="${FAKE_CODE_STARTS:-0}" \
       FAKE_EXT_FAIL="${FAKE_EXT_FAIL:-0}" \
       VSCODE_SEED_TMP_DIR="$TEMP_SEED" \
+      VSCODE_SEED_EXT_LOG="$EXT_LOG" \
       VSCODE_SEED_CLONE_DIR="$CLONE_DIR" \
       VSCODE_SEED_REPO_URL="$REPO_URL" \
       RF_APPLY_FULL="${RF_APPLY_FULL:-0}" \
@@ -242,9 +297,11 @@ EOF
 
   reset_home() {
     rm -rf "$HOME_DIR" "$HOME_CLASSIC"
+    rm -f "$EXT_LOG"
     mkdir -p "$HOME_DIR" "$HOME_CLASSIC"
     : > "$CALL_LOG"
   }
+
 
   MARKER="$HOME_DIR/.local/state/rf-dotfiles/seed-vscode.done"
 
@@ -480,7 +537,7 @@ EOF
   #     directorios del sistema, el /usr/bin/sudo real no está al alcance.
   NO_SUDO_BIN="$WORK/bin-nosudo"
   mkdir -p "$NO_SUDO_BIN"
-  for bin in bash env cat date dirname mkdir mktemp tr wc; do
+  for bin in bash env cat date dirname ln mkdir mktemp readlink tr wc; do
     ln -sfn "$(command -v "$bin")" "$NO_SUDO_BIN/$bin"
   done
   check "caso 15: el PATH de la prueba no tiene sudo" \
@@ -536,6 +593,54 @@ EOF
     grep -Fq 'run_after_seed-vscode-config.sh.tmpl' "$AGENTS_DOC"
   check "AGENTS.md documenta scripts/tests/test-seed-vscode-config.sh" \
     grep -Fq 'scripts/tests/test-seed-vscode-config.sh' "$AGENTS_DOC"
+
+  # 18. CWD heredado no legible para el usuario objetivo -> el snippet se mueve
+  #     a un directorio neutral y el sembrado completa.
+  reset_home
+  CWD_PRIVADO="$WORK/cwd-privado"
+  mkdir -p "$CWD_PRIVADO"
+  ( cd "$CWD_PRIVADO" && chmod 000 . && run_hook >/dev/null ) || true
+  chmod 755 "$CWD_PRIVADO"
+  check "caso 18: sembró desde un CWD no legible (marcador)" [ -f "$MARKER" ]
+  check "caso 18: el instalador corrió fuera del CWD no legible" \
+    bash -c "grep -Fq 'installer HOME=' '$CALL_LOG' && ! grep -Fq 'cwd=$CWD_PRIVADO' '$CALL_LOG'"
+
+  # 19. Clon sin credenciales para el usuario objetivo: el rewrite local resuelve
+  #     la URL https al clon de cursor-config y el remote registrado queda https.
+  reset_home
+  rm -rf "$CLONE_DIR"
+  mkdir -p "$CLONE_DIR"
+  "$REAL_GIT" -C "$CLONE_DIR" init -q
+  printf '{"editor.fontSize": 13}\n' > "$CLONE_DIR/settings.json"
+  "$REAL_GIT" -C "$CLONE_DIR" add settings.json
+  "$REAL_GIT" -C "$CLONE_DIR" -c user.name=t -c user.email=t@t commit -qm init
+  cp "$TEMPLATE_REPO/install_vscode_config.sh" "$CLONE_DIR/"
+  chmod +x "$CLONE_DIR/install_vscode_config.sh"
+  FAKE_CLONE_CHECK=1 VSCODE_SEED_TARGET_USERS="niri niri-classic" run_hook >/dev/null 2>&1 || true
+  check "caso 19: el instalador clonó sin credenciales" \
+    [ -d "$HOME_CLASSIC/.cache/vscode-clone/.git" ]
+  check "caso 19: el remote registrado sigue siendo la URL https" \
+    grep -Fq "url = $REPO_URL" "$HOME_CLASSIC/.config/Code/User/.git/config"
+  check "caso 19: marcador de niri-classic" \
+    [ -f "$HOME_CLASSIC/.local/state/rf-dotfiles/seed-vscode.done" ]
+
+  # 20. Log de extensiones compartido con dueño previo (solo lectura): el hook lo
+  #     reemplaza por el log de cada usuario y los dos sembrados no se pisan.
+  reset_home
+  printf '== corrida de otro usuario ==\n' > "$EXT_LOG"
+  chmod 444 "$EXT_LOG"
+  rm -f "$WORK/rm-ext-bloqueado"
+  FAKE_RM_EXT_BLOCK=1 VSCODE_SEED_TARGET_USERS="niri niri-classic" run_hook >/dev/null || true
+  check "caso 20: marcador de niri" [ -f "$MARKER" ]
+  check "caso 20: marcador de niri-classic" \
+    [ -f "$HOME_CLASSIC/.local/state/rf-dotfiles/seed-vscode.done" ]
+  check "caso 20: log de niri en su HOME" \
+    grep -Fq "run=$HOME_DIR" "$HOME_DIR/.local/state/rf-dotfiles/extension_install_err.log"
+  check "caso 20: log de niri-classic en su HOME" \
+    grep -Fq "run=$HOME_CLASSIC" "$HOME_CLASSIC/.local/state/rf-dotfiles/extension_install_err.log"
+  check "caso 20: el log compartido quedó como enlace" [ -L "$EXT_LOG" ]
+  check "caso 20: pidió sudo para reemplazar el log de otro usuario" \
+    grep -Fq "sudo rm -f -- $EXT_LOG" "$CALL_LOG"
 fi
 
 printf '\n%d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"

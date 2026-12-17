@@ -23,6 +23,16 @@
 # - Usa el clon local de cursor-config (`git pull --ff-only`) o lo clona con
 #   `ravn-wt`, y desde ahí corre su `install_vscode_config.sh` con la URL del
 #   repositorio. cursor-config sigue siendo la fuente de la configuración.
+# - El instalador corre en un CWD neutral (`cd /`): el heredado del apply
+#   (p. ej. el home del apply, 0700) no es legible bajo `sudo -u` y su `find`
+#   aborta.
+# - El clon del instalador se resuelve con un rewrite local solo para esa
+#   invocación (`GIT_CONFIG_*`): sin credenciales de GitHub para el usuario
+#   objetivo, la URL https pediría usuario; el remote que registra el
+#   instalador en ~/.config/Code/User sigue siendo la URL https.
+# - El log de extensiones del instalador es un nombre fijo compartido en /tmp:
+#   se deja como enlace al log del HOME de cada usuario (creado por él mismo)
+#   para que ninguno herede el archivo de otro dueño y cuente fallas ajenas.
 # ==============================================================================
 set -euo pipefail
 
@@ -40,6 +50,7 @@ TARGET_USERS="${VSCODE_SEED_TARGET_USERS:-}"
 REPO_URL="${VSCODE_SEED_REPO_URL:-https://github.com/robert-flo/cursor-config.git}"
 CLONE_DIR="${VSCODE_SEED_CLONE_DIR:-/z-home-repos/repos/cursor-config/main}"
 TEMP_DIR="${VSCODE_SEED_TMP_DIR:-/tmp/vscode_config_setup}"
+EXT_LOG="${VSCODE_SEED_EXT_LOG:-/tmp/extension_install_err.log}"
 WT_BIN="${VSCODE_SEED_WT_BIN:-ravn-wt}"
 INSTALLER="install_vscode_config.sh"
 
@@ -53,6 +64,35 @@ fail_or_warn() {
   fi
   echo "==> [chezmoi] Aviso: $msg" >&2
   exit 0
+}
+
+# El instalador de cursor-config redirige cada extensión a $EXT_LOG, un nombre
+# fijo en /tmp compartido entre usuarios: si lo creó otro, el shell del usuario
+# objetivo no puede truncarlo y cada extensión cuenta como falla. Se deja
+# $EXT_LOG como enlace al log del HOME del usuario, que él mismo crea.
+prepare_ext_log() {
+  local user="$1" home="$2"
+  local target="$home/.local/state/rf-dotfiles/extension_install_err.log"
+
+  if [[ -L "$EXT_LOG" && "$(readlink -- "$EXT_LOG" 2>/dev/null)" == "$target" ]]; then
+    return 0
+  fi
+  if [[ -e "$EXT_LOG" || -L "$EXT_LOG" ]]; then
+    rm -f -- "$EXT_LOG" 2>/dev/null || true
+  fi
+  if [[ -e "$EXT_LOG" || -L "$EXT_LOG" ]] && command -v sudo >/dev/null 2>&1; then
+    sudo rm -f -- "$EXT_LOG" || true
+  fi
+  if [[ -e "$EXT_LOG" || -L "$EXT_LOG" ]]; then
+    warn "no se pudo reemplazar $EXT_LOG para $user; las extensiones pueden contar como fallidas."
+    return 0
+  fi
+  if ! ln -s -- "$target" "$EXT_LOG" 2>/dev/null; then
+    if command -v sudo >/dev/null 2>&1 && sudo ln -s -- "$target" "$EXT_LOG"; then
+      return 0
+    fi
+    warn "no se pudo enlazar $EXT_LOG al log de extensiones de $user."
+  fi
 }
 
 # 1. Usuarios objetivo: el grupo personal-agents de la SSoT de la familia. Se
@@ -149,6 +189,11 @@ clone_dir="$4"
 repo_url="$5"
 installer_name="$6"
 
+# El CWD heredado del apply (p. ej. el home del apply, 0700) no es legible para
+# el usuario objetivo bajo `sudo -u`: el `find` del instalador aborta.
+# Directorio neutral.
+cd /
+
 marker="$home/.local/state/rf-dotfiles/seed-vscode.done"
 settings="$home/.config/Code/User/settings.json"
 keybindings="$home/.config/Code/User/keybindings.json"
@@ -197,6 +242,21 @@ if [[ ! -x "$installer" ]]; then
   exit 1
 fi
 
+# Log de extensiones del instalador: se crea aquí, como este usuario, en el
+# destino del enlace que dejó el hook; así puede truncarlo en cada extensión.
+ext_log_target="$home/.local/state/rf-dotfiles/extension_install_err.log"
+if ! mkdir -p "$(dirname "$ext_log_target")" || ! : >> "$ext_log_target"; then
+  warn "no se pudo preparar el log de extensiones $ext_log_target"
+fi
+
+# El instalador clona la URL https: sin credenciales de GitHub para el usuario
+# objetivo, git pediría usuario y fallaría (no hay TTY). Este rewrite local
+# solo para esta invocación apunta el clon al de cursor-config; el remote que
+# registra en ~/.config/Code/User sigue siendo la URL https.
+export GIT_CONFIG_COUNT=1
+export GIT_CONFIG_KEY_0="url.file://$clone_dir.insteadOf"
+export GIT_CONFIG_VALUE_0="$repo_url"
+
 # Sembrar; el marcador solo se escribe con la corrida completa
 failed_before="$(failed_extensions)"
 if ! "$installer" "$repo_url"; then
@@ -230,6 +290,7 @@ for i in "${!users[@]}"; do
   user="${users[$i]}"
   uid="${uids[$i]}"
   home="${homes[$i]}"
+  prepare_ext_log "$user" "$home"
   rc=0
   if [[ "$user" == "$apply_user" ]]; then
     HOME="$home" bash -s -- "$home" "$uid" "$user" "$CLONE_DIR" "$REPO_URL" "$INSTALLER" \
