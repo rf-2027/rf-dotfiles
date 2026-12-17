@@ -32,6 +32,10 @@ image/webp=imv-dir.desktop
 image/qoi=imv-dir.desktop
 x-scheme-handler/grokbot=grok-bot.desktop
 x-scheme-handler/sand=grok-bot.desktop
+x-scheme-handler/pine=pine-desktop.desktop
+x-scheme-handler/t3code=com.t3tools.T3Code.desktop
+x-scheme-handler/claude-cli=claude-code-url-handler.desktop
+x-scheme-handler/zcode=zcode.desktop
 
 [Added Associations]
 x-scheme-handler/http=google-chrome.desktop;
@@ -40,5 +44,3 @@ x-scheme-handler/chrome=google-chrome.desktop;
 x-scheme-handler/google-chrome=google-chrome.desktop;
 text/html=google-chrome.desktop;
 application/xhtml+xml=google-chrome.desktop;
-x-scheme-handler/grokbot=grok-bot.desktop;
-x-scheme-handler/sand=grok-bot.desktop;
