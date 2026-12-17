@@ -145,6 +145,7 @@
       "python-pycryptodomex",
       "python-pyudev",
       "python-secretstorage",
+      "python-yaml",
       "qbittorrent",
       "qt6-5compat",
       "qt6-base",
