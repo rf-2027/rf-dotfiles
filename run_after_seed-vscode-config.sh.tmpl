@@ -7,8 +7,12 @@
 #   sembrado queda a medias, el próximo apply lo reintenta.
 # - Solo actúa en el apply de `niri`; guest, sandbox y el resto de usuarios
 #   salen con 0 sin tocar nada.
-# - Idempotente por usuario: el marcador
-#   `~/.local/state/rf-dotfiles/seed-vscode.done` indica que ya quedó sembrado.
+# - Guard por usuario: no siembra si está el marcador, si settings.json y
+#   keybindings.json ya tienen contenido, o si VS Code corre para ese usuario.
+#   Un settings.json con `{}` o un keybindings.json con `[]` cuentan como vacíos.
+# - El marcador `~/.local/state/rf-dotfiles/seed-vscode.done` se escribe solo si
+#   el instalador termina en 0, VS Code no arrancó mientras tanto y no crecieron
+#   las extensiones fallidas.
 # - Usa el clon local de cursor-config (`git pull --ff-only`) o lo clona con
 #   `ravn-wt`, y desde ahí corre su `install_vscode_config.sh` con la URL del
 #   repositorio. cursor-config sigue siendo la fuente de la configuración.
@@ -22,9 +26,14 @@ exit 0
 
 REPO_URL="${VSCODE_SEED_REPO_URL:-https://github.com/robert-flo/cursor-config.git}"
 CLONE_DIR="${VSCODE_SEED_CLONE_DIR:-/z-home-repos/repos/cursor-config/main}"
+TEMP_DIR="${VSCODE_SEED_TMP_DIR:-/tmp/vscode_config_setup}"
 WT_BIN="${VSCODE_SEED_WT_BIN:-ravn-wt}"
 INSTALLER="install_vscode_config.sh"
 MARKER="$HOME/.local/state/rf-dotfiles/seed-vscode.done"
+SETTINGS="$HOME/.config/Code/User/settings.json"
+KEYBINDINGS="$HOME/.config/Code/User/keybindings.json"
+FAILED_LOG="$HOME/.config/Code/User/backups/extensiones_fallidas.log"
+APPLY_UID="$(id -u)"
 
 fail_or_warn() {
   local msg="$1"
@@ -36,13 +45,55 @@ fail_or_warn() {
   exit 0
 }
 
+# Un archivo cuenta con contenido cuando existe y, sin espacios, no es ni `{}`
+# ni `[]`: así un archivo vacío creado por VS Code no frena el sembrado.
+has_content() {
+  local file="$1" trimmed
+  [[ -f "$file" ]] || return 1
+  trimmed="$(tr -d '[:space:]' < "$file" 2>/dev/null || true)"
+  [[ -n "$trimmed" && "$trimmed" != "{}" && "$trimmed" != "[]" ]]
+}
+
+failed_extensions() {
+  local count=0
+  if [[ -f "$FAILED_LOG" ]]; then
+    count="$(wc -l < "$FAILED_LOG")"
+  fi
+  printf '%s\n' "$((count))"
+}
+
+code_running() {
+  pgrep -u "$APPLY_UID" -x code >/dev/null 2>&1
+}
+
 # 1. Idempotencia: marcador de sembrado por usuario
 if [[ -f "$MARKER" ]]; then
   echo "==> [chezmoi] VS Code ya sembrado ($MARKER); omitiendo."
   exit 0
 fi
 
-# 2. Clon local de cursor-config; si no existe, clonarlo con ravn-wt
+# 2. No pisar una configuración con contenido
+if has_content "$SETTINGS" && has_content "$KEYBINDINGS"; then
+  echo "==> [chezmoi] settings.json y keybindings.json ya tienen contenido; omitiendo."
+  exit 0
+fi
+
+# 3. No sembrar con VS Code abierto: al salir sobrescribiría la config
+if code_running; then
+  echo "==> [chezmoi] Aviso: VS Code está corriendo (uid $APPLY_UID); no se siembra. Cerrá VS Code y volvé a aplicar." >&2
+  exit 0
+fi
+
+# 4. /tmp/vscode_config_setup es compartido: el `rm -rf` del instalador falla si
+#    lo creó otro usuario, así que se limpia antes de cada corrida.
+if [[ -e "$TEMP_DIR" ]]; then
+  rm -rf "$TEMP_DIR" || true
+fi
+if [[ -e "$TEMP_DIR" ]]; then
+  fail_or_warn "no se pudo limpiar $TEMP_DIR (¿lo creó otro usuario?); sin marcador, se reintenta en el próximo apply."
+fi
+
+# 5. Clon local de cursor-config; si no existe, clonarlo con ravn-wt
 if [[ ! -d "$CLONE_DIR/.git" ]]; then
   if ! command -v "$WT_BIN" >/dev/null 2>&1; then
     fail_or_warn "no existe $CLONE_DIR y '$WT_BIN' no está en PATH para clonar $REPO_URL."
@@ -53,7 +104,7 @@ if [[ ! -d "$CLONE_DIR/.git" ]]; then
   fi
 fi
 
-# 3. Traer lo último de cursor-config sin merges ni rebases
+# 6. Traer lo último de cursor-config sin merges ni rebases
 if ! git -C "$CLONE_DIR" pull --ff-only; then
   fail_or_warn "falló 'git -C $CLONE_DIR pull --ff-only'."
 fi
@@ -62,9 +113,21 @@ if [[ ! -x "$CLONE_DIR/$INSTALLER" ]]; then
   fail_or_warn "no existe $CLONE_DIR/$INSTALLER."
 fi
 
-# 4. Sembrar; el marcador solo se escribe si el instalador termina en 0
+# 7. Sembrar; el marcador solo se escribe con la corrida completa
+failed_before="$(failed_extensions)"
 if ! "$CLONE_DIR/$INSTALLER" "$REPO_URL"; then
   fail_or_warn "falló $INSTALLER (sin marcador; se reintenta en el próximo apply)."
+fi
+
+# 8. Re-chequeo: cubre la carrera de VS Code arrancando durante el sembrado
+if code_running; then
+  fail_or_warn "VS Code arrancó durante el sembrado; sin marcador, se reintenta en el próximo apply con VS Code cerrado."
+fi
+
+# 9. Extensiones: si crecieron las fallidas, el sembrado no está completo
+failed_after="$(failed_extensions)"
+if (( failed_after > failed_before )); then
+  fail_or_warn "$((failed_after - failed_before)) extensiones fallidas ($FAILED_LOG); sin marcador, se reintenta en el próximo apply."
 fi
 
 mkdir -p "$(dirname "$MARKER")"
