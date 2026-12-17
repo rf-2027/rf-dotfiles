@@ -1,0 +1,256 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# run_after_seed-vscode-config.sh.tmpl
+# Siembra la configuración de VS Code desde el clon local de cursor-config.
+#
+# - Corre en fase `after` en cada apply (`run_after`, no `run_onchange`): si un
+#   sembrado queda a medias, el próximo apply lo reintenta.
+# - Solo actúa en el apply del usuario principal (`niri`); guest, sandbox y el
+#   resto salen con 0 antes de `getent`, de git, de /tmp y de sudo. La
+#   comprobación es en tiempo de ejecución (`id -un`) para no romper la
+#   unificación de la familia Clavis.
+# - Usuarios objetivo: los del grupo `personal-agents` de la SSoT de la familia
+#   (`.chezmoidata/mcp-servers.json`), leídos en ejecución para no enumerar
+#   usuarios en el template: el principal (directo) y el perfil clásico de la
+#   misma estación (con `sudo -u <usuario> -H`). El home de cada uno se resuelve
+#   con `getent passwd`, nunca con una ruta fija.
+# - Guard por usuario: no siembra si está el marcador, si settings.json y
+#   keybindings.json ya tienen contenido, o si VS Code corre para ese usuario.
+#   Un settings.json con `{}` o un keybindings.json con `[]` cuentan como vacíos.
+# - El marcador `~/.local/state/rf-dotfiles/seed-vscode.done` se escribe solo si
+#   el instalador termina en 0, VS Code no arrancó mientras tanto y no crecieron
+#   las extensiones fallidas.
+# - Usa el clon local de cursor-config (`git pull --ff-only`) o lo clona con
+#   `ravn-wt`, y desde ahí corre su `install_vscode_config.sh` con la URL del
+#   repositorio. cursor-config sigue siendo la fuente de la configuración.
+# ==============================================================================
+set -euo pipefail
+
+# 0. Solo el apply de niri siembra: guest, sandbox y cualquier otro usuario
+#    salen con 0 sin tocar getent, git, /tmp ni sudo.
+apply_user="$(id -un)"
+if [[ "$apply_user" != "niri" ]]; then
+  echo "==> [chezmoi] Sembrado de VS Code: solo en el apply de niri ($apply_user); omitiendo."
+  exit 0
+fi
+
+source_dir="{{ .chezmoi.sourceDir }}"
+AGENT_MANIFEST="${VSCODE_SEED_MANIFEST:-$source_dir/.chezmoidata/mcp-servers.json}"
+TARGET_USERS="${VSCODE_SEED_TARGET_USERS:-}"
+REPO_URL="${VSCODE_SEED_REPO_URL:-https://github.com/robert-flo/cursor-config.git}"
+CLONE_DIR="${VSCODE_SEED_CLONE_DIR:-/z-home-repos/repos/cursor-config/main}"
+TEMP_DIR="${VSCODE_SEED_TMP_DIR:-/tmp/vscode_config_setup}"
+WT_BIN="${VSCODE_SEED_WT_BIN:-ravn-wt}"
+INSTALLER="install_vscode_config.sh"
+
+warn() { echo "==> [chezmoi] Aviso: $*" >&2; }
+
+fail_or_warn() {
+  local msg="$1"
+  if [[ "${RF_APPLY_FULL:-0}" == "1" ]]; then
+    echo "==> [chezmoi] ERROR: $msg" >&2
+    exit 1
+  fi
+  echo "==> [chezmoi] Aviso: $msg" >&2
+  exit 0
+}
+
+# 1. Usuarios objetivo: el grupo personal-agents de la SSoT de la familia. Se
+#    lee en ejecución para que el template no enumere usuarios a mano.
+if [[ -z "$TARGET_USERS" ]]; then
+  if [[ ! -f "$AGENT_MANIFEST" ]]; then
+    fail_or_warn "no existe $AGENT_MANIFEST para resolver los usuarios objetivo."
+  fi
+  if ! command -v jq >/dev/null 2>&1; then
+    fail_or_warn "falta jq para leer el grupo personal-agents de $AGENT_MANIFEST."
+  fi
+  TARGET_USERS="$(jq -r '.groups["personal-agents"] // [] | join(" ")' "$AGENT_MANIFEST" 2>/dev/null || true)"
+  if [[ -z "$TARGET_USERS" ]]; then
+    fail_or_warn "el grupo personal-agents de $AGENT_MANIFEST está vacío o no se pudo leer."
+  fi
+fi
+
+# 2. Resolver los usuarios objetivo con getent passwd (nunca rutas fijas)
+users=()
+uids=()
+homes=()
+for user in $TARGET_USERS; do
+  entry="$(getent passwd "$user" 2>/dev/null || true)"
+  if [[ -z "$entry" ]]; then
+    warn "usuario $user no resuelto por getent passwd; omitiendo."
+    continue
+  fi
+  IFS=: read -r _ _ uid _ _ home _ <<< "$entry"
+  if [[ -z "${uid:-}" || -z "${home:-}" ]]; then
+    warn "getent passwd $user no devolvió uid/home; omitiendo."
+    continue
+  fi
+  users+=("$user")
+  uids+=("$uid")
+  homes+=("$home")
+done
+
+# Guard barato: si todos los usuarios ya tienen marcador, no hay nada que hacer
+pending=0
+for home in "${homes[@]}"; do
+  if [[ ! -f "$home/.local/state/rf-dotfiles/seed-vscode.done" ]]; then
+    pending=1
+  fi
+done
+if (( ${#homes[@]} > 0 && pending == 0 )); then
+  echo "==> [chezmoi] VS Code ya sembrado para todos los usuarios objetivo; omitiendo."
+  exit 0
+fi
+
+# 3. /tmp/vscode_config_setup es compartido entre usuarios: el `rm -rf` del
+#    instalador falla si lo creó otro usuario, así que se limpia antes de
+#    cada corrida (con sudo si hace falta).
+if [[ -e "$TEMP_DIR" ]]; then
+  rm -rf "$TEMP_DIR" || true
+fi
+if [[ -e "$TEMP_DIR" ]] && command -v sudo >/dev/null 2>&1; then
+  sudo rm -rf "$TEMP_DIR" || true
+fi
+if [[ -e "$TEMP_DIR" ]]; then
+  fail_or_warn "no se pudo limpiar $TEMP_DIR; sin marcador, se reintenta en el próximo apply."
+fi
+
+# 4. Clon local de cursor-config; si no existe, clonarlo con ravn-wt
+if [[ ! -d "$CLONE_DIR/.git" ]]; then
+  if ! command -v "$WT_BIN" >/dev/null 2>&1; then
+    fail_or_warn "no existe $CLONE_DIR y '$WT_BIN' no está en PATH para clonar $REPO_URL."
+  fi
+  echo "==> [chezmoi] Clonando cursor-config con $WT_BIN..."
+  if ! "$WT_BIN" clone "$REPO_URL"; then
+    fail_or_warn "falló '$WT_BIN clone $REPO_URL' (verifica red/SSH)."
+  fi
+fi
+
+# 5. Traer lo último de cursor-config sin merges ni rebases
+if ! git -C "$CLONE_DIR" pull --ff-only; then
+  fail_or_warn "falló 'git -C $CLONE_DIR pull --ff-only'."
+fi
+
+if [[ ! -x "$CLONE_DIR/$INSTALLER" ]]; then
+  fail_or_warn "no existe $CLONE_DIR/$INSTALLER."
+fi
+
+# 6. Trabajo por usuario: corre como el usuario objetivo (HOME ya es el suyo),
+#    ya sea directo o bajo `sudo -u <usuario> -H`.
+SEED_SNIPPET="$(mktemp)"
+trap 'rm -f "$SEED_SNIPPET"' EXIT
+cat > "$SEED_SNIPPET" <<'SEED_SNIPPET_EOF'
+set -uo pipefail
+
+home="$1"
+uid="$2"
+user="$3"
+clone_dir="$4"
+repo_url="$5"
+installer_name="$6"
+
+marker="$home/.local/state/rf-dotfiles/seed-vscode.done"
+settings="$home/.config/Code/User/settings.json"
+keybindings="$home/.config/Code/User/keybindings.json"
+failed_log="$home/.config/Code/User/backups/extensiones_fallidas.log"
+
+warn() { echo "==> [chezmoi] Aviso ($user): $*" >&2; }
+
+# Un archivo cuenta con contenido cuando existe y, sin espacios, no es ni `{}`
+# ni `[]`: así un archivo vacío creado por VS Code no frena el sembrado.
+has_content() {
+  local file="$1" trimmed
+  [[ -f "$file" ]] || return 1
+  trimmed="$(tr -d '[:space:]' < "$file" 2>/dev/null || true)"
+  [[ -n "$trimmed" && "$trimmed" != "{}" && "$trimmed" != "[]" ]]
+}
+
+failed_extensions() {
+  local count=0
+  if [[ -f "$failed_log" ]]; then
+    count="$(wc -l < "$failed_log")"
+  fi
+  printf '%s\n' "$((count))"
+}
+
+# Guard: marcador de sembrado
+if [[ -f "$marker" ]]; then
+  echo "==> [chezmoi] VS Code ya sembrado para $user ($marker); omitiendo."
+  exit 0
+fi
+
+# Guard: no pisar una configuración con contenido
+if has_content "$settings" && has_content "$keybindings"; then
+  echo "==> [chezmoi] $user ya tiene settings.json y keybindings.json con contenido; omitiendo."
+  exit 0
+fi
+
+# Guard: no sembrar con VS Code abierto (al salir sobrescribiría la config)
+if pgrep -u "$uid" -x code >/dev/null 2>&1; then
+  warn "VS Code está corriendo para $user; no se siembra. Cerrá VS Code y volvé a aplicar."
+  exit 0
+fi
+
+installer="$clone_dir/$installer_name"
+if [[ ! -x "$installer" ]]; then
+  warn "no existe $installer"
+  exit 1
+fi
+
+# Sembrar; el marcador solo se escribe con la corrida completa
+failed_before="$(failed_extensions)"
+if ! "$installer" "$repo_url"; then
+  warn "falló $installer_name para $user (sin marcador; se reintenta en el próximo apply)."
+  exit 1
+fi
+
+# Re-chequeo: cubre la carrera de VS Code arrancando durante el sembrado
+if pgrep -u "$uid" -x code >/dev/null 2>&1; then
+  warn "VS Code arrancó durante el sembrado de $user; sin marcador, se reintenta en el próximo apply con VS Code cerrado."
+  exit 1
+fi
+
+# Extensiones: si crecieron las fallidas, el sembrado no está completo
+failed_after="$(failed_extensions)"
+if (( failed_after > failed_before )); then
+  warn "$((failed_after - failed_before)) extensiones fallidas para $user ($failed_log); sin marcador, se reintenta en el próximo apply."
+  exit 1
+fi
+
+if ! mkdir -p "$(dirname "$marker")" || ! date -Is > "$marker"; then
+  warn "no se pudo escribir el marcador $marker"
+  exit 1
+fi
+echo "==> [chezmoi] VS Code sembrado para $user ($marker)."
+SEED_SNIPPET_EOF
+
+# 7. Sembrar a cada usuario objetivo
+failures=0
+for i in "${!users[@]}"; do
+  user="${users[$i]}"
+  uid="${uids[$i]}"
+  home="${homes[$i]}"
+  rc=0
+  if [[ "$user" == "$apply_user" ]]; then
+    HOME="$home" bash -s -- "$home" "$uid" "$user" "$CLONE_DIR" "$REPO_URL" "$INSTALLER" \
+      < "$SEED_SNIPPET" || rc=$?
+  elif ! command -v sudo >/dev/null 2>&1; then
+    warn "sin sudo no se puede sembrar $user."
+    failures=$((failures + 1))
+    continue
+  else
+    # El redirect lo abre niri y sudo solo pasa stdin al usuario objetivo.
+    # shellcheck disable=SC2024
+    sudo -u "$user" -H bash -s -- "$home" "$uid" "$user" "$CLONE_DIR" "$REPO_URL" "$INSTALLER" \
+      < "$SEED_SNIPPET" || rc=$?
+  fi
+  if (( rc != 0 )); then
+    failures=$((failures + 1))
+  fi
+done
+
+if (( failures > 0 )) && [[ "${RF_APPLY_FULL:-0}" == "1" ]]; then
+  echo "==> [chezmoi] ERROR: $failures usuario(s) sin sembrar." >&2
+  exit 1
+fi
+exit 0
