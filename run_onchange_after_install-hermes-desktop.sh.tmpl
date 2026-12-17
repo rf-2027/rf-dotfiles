@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Configura Hermes Desktop (omarchy/hermes-desktop) para el usuario.
+# El runtime vive en ~/.hermes/hermes-agent (checkout + venv propios) y se
+# autoactualiza con `hermes update`; este script solo delega en
+# omarchy-install-hermes-cli, que es idempotente por su --check.
+# Debe correr como el usuario del escritorio: el instalador de omarchy rechaza root.
+set -euo pipefail
+
+{{- if or (eq .chezmoi.username "guest") (eq .chezmoi.username "sandbox") }}
+exit 0
+{{- else }}
+
+fail_or_warn() {
+  if [[ "${RF_APPLY_FULL:-0}" == 1 ]]; then
+    echo "==> [chezmoi] ERROR: apply completo (make apply*): $1 (código $2)." >&2
+    exit 1
+  fi
+  echo "==> [chezmoi] Aviso: $1 (código $2); omitiendo para no bloquear chezmoi."
+  exit 0
+}
+
+if [[ $EUID -eq 0 ]]; then
+  echo "==> [chezmoi] Omitiendo Hermes Desktop: debe configurarse como el usuario del escritorio, no como root."
+  exit 0
+fi
+
+if ! command -v omarchy-install-hermes-cli >/dev/null 2>&1; then
+  echo "==> [chezmoi] Omitiendo Hermes Desktop (omarchy-install-hermes-cli no disponible: falta el paquete omarchy)."
+  exit 0
+fi
+
+if ! pacman -Qi hermes-desktop >/dev/null 2>&1; then
+  echo "==> [chezmoi] Omitiendo Hermes Desktop (hermes-desktop no está instalado; ver packages.json)."
+  exit 0
+fi
+
+echo "==> [chezmoi] Verificando Hermes Desktop para {{ .chezmoi.username }}..."
+if omarchy-install-hermes-cli --check 2>/dev/null; then
+  echo "==> [chezmoi] [✓] Hermes Desktop ya está listo."
+  exit 0
+fi
+
+echo "==> [chezmoi] Configurando Hermes Desktop (runtime en ~/.hermes/hermes-agent)..."
+status=0
+omarchy-install-hermes-cli --now || status=$?
+if [[ $status -ne 0 ]]; then
+  # El instalador termina con error cuando el tema de Omarchy no puede aplicarse
+  # (perfil sin estado de omarchy) aunque Hermes sí quedó instalado.
+  if [[ -f "$HOME/.hermes/hermes-agent/.hermes-bootstrap-complete" && -x "$HOME/.local/bin/hermes" ]]; then
+    echo "==> [chezmoi] Aviso: omarchy-install-hermes-cli --now salió con código $status, pero el runtime de Hermes quedó instalado."
+    exit 0
+  fi
+  fail_or_warn "falló la configuración de Hermes Desktop (omarchy-install-hermes-cli --now)" "$status"
+fi
+{{- end }}

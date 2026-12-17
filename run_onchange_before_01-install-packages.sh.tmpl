@@ -28,18 +28,27 @@ fi
 echo "==> [chezmoi] Verificando paquetes declarados en packages.json..."
 
 MISSING_PACMAN=()
+
+# Acepta entradas "repo/paquete": pacman -Qi solo entiende el nombre, mientras
+# que pacman -S/-Si sí entienden el prefijo de repositorio para fijar su origen.
+pkg_installed() {
+  pacman -Qi "${1##*/}" >/dev/null 2>&1
+}
+
 {{ range .packages.official }}
-if ! pacman -Qi "{{ . }}" >/dev/null 2>&1; then
-  if pacman -Si "{{ . }}" >/dev/null 2>&1; then
-    MISSING_PACMAN+=("{{ . }}")
+_pkg="{{ . }}"
+if ! pkg_installed "$_pkg"; then
+  if pacman -Si "$_pkg" >/dev/null 2>&1; then
+    MISSING_PACMAN+=("$_pkg")
   fi
 fi
 {{ end }}
 
 {{ range .packages.personal }}
-if ! pacman -Qi "{{ . }}" >/dev/null 2>&1; then
-  if pacman -Si "{{ . }}" >/dev/null 2>&1; then
-    MISSING_PACMAN+=("{{ . }}")
+_pkg="{{ . }}"
+if ! pkg_installed "$_pkg"; then
+  if pacman -Si "$_pkg" >/dev/null 2>&1; then
+    MISSING_PACMAN+=("$_pkg")
   fi
 fi
 {{ end }}
