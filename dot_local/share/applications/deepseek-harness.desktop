@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=DeepSeek Harness
+Exec=env DSH_DESKTOP_GLASS=1 "/opt/deepseek-harness-desktop/deepseek-harness" %U
+Icon=deepseek-harness
+Terminal=false
+Categories=Development;
+MimeType=x-scheme-handler/dsh;
+StartupWMClass=deepseek-harness
