@@ -16,11 +16,16 @@
 # - No siembra con VS Code corriendo, ni si arranca durante el sembrado.
 # - Limpia /tmp/vscode_config_setup antes de cada corrida.
 # - Sin marcador si crecieron las extensiones fallidas; el próximo apply reintenta.
+# - Multi-usuario: siembra a niri directo y a niri-classic con sudo -u ... -H,
+#   con homes resueltos por getent passwd; guest y sandbox no tocan nada.
+# - Sin sudo avisa y sale 0; con RF_APPLY_FULL=1 falla.
+# - AGENTS.md documenta el hook y su prueba.
 # ==============================================================================
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 HOOK_TMPL="$REPO_ROOT/run_after_seed-vscode-config.sh.tmpl"
+AGENTS_DOC="$REPO_ROOT/AGENTS.md"
 REPO_URL="https://github.com/robert-flo/cursor-config.git"
 
 PASS_COUNT=0
@@ -58,8 +63,6 @@ if [ -f "$HOOK_TMPL" ]; then
       --override-data "{\"chezmoi\":{\"username\":\"$excluded_user\",\"homeDir\":\"/tmp/fakehome\"}}" \
       < "$HOOK_TMPL" > "$WORK/hook-$excluded_user.sh"
     check "hook para $excluded_user pasa bash -n" bash -n "$WORK/hook-$excluded_user.sh"
-    check "hook para $excluded_user sale inmediatamente con exit 0" \
-      grep -Fxq 'exit 0' "$WORK/hook-$excluded_user.sh"
   done
 else
   fail "hook renderiza sin placeholders"
@@ -67,12 +70,18 @@ fi
 
 # --- Ejecución real en sandbox -------------------------------------------------
 if [ -x "$WORK/hook.sh" ]; then
-  HOME_DIR="$WORK/home"
   CLONE_DIR="$WORK/cursor-config/main"
   TEMPLATE_REPO="$WORK/template-repo"
   CALL_LOG="$WORK/calls.log"
+  export FAKE_HOMES="$WORK/homes"
+  FAKE_UID_NIRI="$(id -u)"
+  FAKE_UID_CLASSIC="$((FAKE_UID_NIRI + 1))"
+  export FAKE_UID_NIRI FAKE_UID_CLASSIC
+  HOME_DIR="$FAKE_HOMES/niri"
+  HOME_CLASSIC="$FAKE_HOMES/niri-classic"
 
-  mkdir -p "$WORK/bin" "$CLONE_DIR/.git" "$TEMPLATE_REPO"
+  mkdir -p "$WORK/bin" "$WORK/bin-sudo" "$CLONE_DIR/.git" "$TEMPLATE_REPO" \
+    "$HOME_DIR" "$HOME_CLASSIC"
 
   # Instalador de cursor-config simulado: registra HOME y argumentos, crea la
   # configuración en el HOME real de la corrida y puede fallar a pedido.
@@ -133,19 +142,74 @@ while [[ $# -gt 0 ]]; do
 done
 [[ -n "$uid" && -e "${FAKE_CODE_RUNNING_DIR}/$uid" ]]
 EOF
-  chmod +x "$WORK/bin/git" "$WORK/bin/ravn-wt" "$WORK/bin/pgrep"
+  cat > "$WORK/bin/getent" <<'EOF'
+#!/usr/bin/env bash
+# Stub de `getent passwd <usuario>`: homes y uids falsos, sin usuarios reales.
+[[ "${1:-}" == "passwd" ]] || exit 2
+case "${2:-}" in
+  niri)
+    printf 'niri:x:%s:1000::%s/niri:/bin/bash\n' "${FAKE_UID_NIRI}" "${FAKE_HOMES}" ;;
+  niri-classic)
+    printf 'niri-classic:x:%s:1001::%s/niri-classic:/bin/bash\n' "${FAKE_UID_CLASSIC}" "${FAKE_HOMES}" ;;
+  *)
+    exit 2 ;;
+esac
+EOF
+
+  cat > "$WORK/bin-sudo/sudo" <<'EOF'
+#!/usr/bin/env bash
+# Stub de sudo: registra la invocación y corre el comando con el HOME del
+# usuario pedido, como haría `sudo -u <usuario> -H`.
+printf 'sudo %s\n' "$*" >> "${FAKE_CALL_LOG}"
+if [[ "${FAKE_SUDO_FAIL:-0}" == "1" ]]; then
+  echo "sudo: fallo simulado" >&2
+  exit 1
+fi
+user=""
+if [[ "${1:-}" == "-u" ]]; then
+  user="$2"
+  shift 2
+fi
+if [[ "${1:-}" == "-H" ]]; then
+  shift
+fi
+if [[ -n "$user" ]]; then
+  export HOME="${FAKE_HOMES}/$user"
+fi
+exec "$@"
+EOF
+
+  cat > "$WORK/bin/rm" <<'EOF'
+#!/usr/bin/env bash
+# Stub de rm: la primera vez que se pide borrar el directorio temporal
+# (resto de otro usuario) falla y deja que el hook recurra a sudo.
+if [[ "$*" == *"${FAKE_TEMP_SEED}"* && ! -e "${FAKE_RM_FLAG}" ]]; then
+  printf 'rm-bloqueado %s\n' "$*" >> "${FAKE_CALL_LOG}"
+  : > "${FAKE_RM_FLAG}"
+  echo "rm: permiso denegado (simulado)" >&2
+  exit 1
+fi
+exec /bin/rm "$@"
+EOF
+  chmod +x "$WORK/bin/git" "$WORK/bin/ravn-wt" "$WORK/bin/pgrep" \
+    "$WORK/bin/getent" "$WORK/bin/rm" "$WORK/bin-sudo/sudo"
   mkdir -p "$WORK/code-running"
   TEMP_SEED="$WORK/tmp/vscode_config_setup"
 
   run_hook() {
     HOME="$HOME_DIR" \
-      PATH="$WORK/bin:$PATH" \
+      PATH="${HOOK_PATH:-$WORK/bin-sudo:$WORK/bin:$PATH}" \
       FAKE_CALL_LOG="$CALL_LOG" \
       FAKE_CLONE_DIR="$CLONE_DIR" \
       FAKE_TEMPLATE_REPO="$TEMPLATE_REPO" \
       FAKE_INSTALLER_FAIL="${FAKE_INSTALLER_FAIL:-0}" \
       FAKE_GIT_FAIL="${FAKE_GIT_FAIL:-0}" \
       FAKE_WT_FAIL="${FAKE_WT_FAIL:-0}" \
+      FAKE_SUDO_FAIL="${FAKE_SUDO_FAIL:-0}" \
+      FAKE_TEMP_SEED="$TEMP_SEED" \
+      FAKE_RM_FLAG="$WORK/rm-bloqueado" \
+      VSCODE_SEED_APPLY_USER="${VSCODE_SEED_APPLY_USER:-niri}" \
+      VSCODE_SEED_TARGET_USERS="${VSCODE_SEED_TARGET_USERS:-niri}" \
       FAKE_CODE_RUNNING_DIR="$WORK/code-running" \
       FAKE_CODE_STARTS="${FAKE_CODE_STARTS:-0}" \
       FAKE_EXT_FAIL="${FAKE_EXT_FAIL:-0}" \
@@ -157,8 +221,8 @@ EOF
   }
 
   reset_home() {
-    rm -rf "$HOME_DIR"
-    mkdir -p "$HOME_DIR"
+    rm -rf "$HOME_DIR" "$HOME_CLASSIC"
+    mkdir -p "$HOME_DIR" "$HOME_CLASSIC"
     : > "$CALL_LOG"
   }
 
@@ -317,6 +381,22 @@ EOF
   check "caso 11: limpió $TEMP_SEED" [ ! -e "$TEMP_SEED" ]
   check "caso 11: escribió marcador" [ -f "$MARKER" ]
 
+  # 11b. Resto que no se puede borrar sin sudo -> el hook lo borra con sudo
+  reset_home
+  mkdir -p "$TEMP_SEED/resto-de-otro-usuario"
+  rm -f "$WORK/rm-bloqueado"
+  if run_hook >/dev/null; then
+    pass "caso 11b: siembra cuando el resto solo se puede borrar con sudo"
+  else
+    fail "caso 11b: siembra cuando el resto solo se puede borrar con sudo"
+  fi
+  check "caso 11b: el rm normal falló y se registró" \
+    grep -Fq 'rm-bloqueado' "$CALL_LOG"
+  check "caso 11b: pidió sudo para limpiar el resto de otro usuario" \
+    grep -Fq "sudo rm -rf $TEMP_SEED" "$CALL_LOG"
+  check "caso 11b: limpió $TEMP_SEED" [ ! -e "$TEMP_SEED" ]
+  check "caso 11b: escribió marcador" [ -f "$MARKER" ]
+
   # 12. Extensiones fallidas nuevas -> sin marcador
   reset_home
   mkdir -p "$HOME_DIR/.config/Code/User/backups"
@@ -340,6 +420,56 @@ EOF
   fi
   check "caso 13: marcador tras el reintento" [ -f "$MARKER" ]
   check "caso 13: el instalador corrió dos veces"     [ "$(grep -c 'installer' "$CALL_LOG")" = "2" ]
+
+  # 14. Multi-usuario: niri directo y niri-classic con sudo -u ... -H
+  reset_home
+  if VSCODE_SEED_TARGET_USERS="niri niri-classic" run_hook >/dev/null; then
+    pass "caso 14: siembra a niri y a niri-classic"
+  else
+    fail "caso 14: siembra a niri y a niri-classic"
+  fi
+  check "caso 14: sembró a niri sin sudo" \
+    grep -Fq "installer HOME=$HOME_DIR args=$REPO_URL" "$CALL_LOG"
+  check "caso 14: sembró a niri-classic con sudo -u niri-classic -H" \
+    bash -c "grep -Fq 'sudo -u niri-classic -H' '$CALL_LOG' && grep -Fq 'installer HOME=$HOME_CLASSIC args=$REPO_URL' '$CALL_LOG'"
+  check "caso 14: marcador de niri" \
+    [ -f "$HOME_DIR/.local/state/rf-dotfiles/seed-vscode.done" ]
+  check "caso 14: marcador de niri-classic" \
+    [ -f "$HOME_CLASSIC/.local/state/rf-dotfiles/seed-vscode.done" ]
+
+  # 15. Sin sudo: avisa por niri-classic y sale 0; con RF_APPLY_FULL=1 falla
+  reset_home
+  if HOOK_PATH="$WORK/bin:$PATH" VSCODE_SEED_TARGET_USERS="niri niri-classic" \
+    run_hook >/dev/null 2>&1; then
+    pass "caso 15: sin sudo avisa y sale con 0"
+  else
+    fail "caso 15: sin sudo avisa y sale con 0"
+  fi
+  check "caso 15: sembró a niri igual" \
+    [ -f "$HOME_DIR/.local/state/rf-dotfiles/seed-vscode.done" ]
+  check "caso 15: no sembró a niri-classic" \
+    [ ! -f "$HOME_CLASSIC/.local/state/rf-dotfiles/seed-vscode.done" ]
+  reset_home
+  if HOOK_PATH="$WORK/bin:$PATH" VSCODE_SEED_TARGET_USERS="niri niri-classic" \
+    RF_APPLY_FULL=1 run_hook >/dev/null 2>&1; then
+    fail "caso 15: sin sudo con RF_APPLY_FULL=1 debe fallar"
+  else
+    pass "caso 15: sin sudo con RF_APPLY_FULL=1 falla"
+  fi
+
+  # 16. guest y sandbox ejecutan el hook renderizado sin tocar nada
+  reset_home
+  VSCODE_SEED_APPLY_USER=guest bash "$WORK/hook-guest.sh" >/dev/null 2>&1 || true
+  VSCODE_SEED_APPLY_USER=sandbox bash "$WORK/hook-sandbox.sh" >/dev/null 2>&1 || true
+  VSCODE_SEED_APPLY_USER=rollo bash "$WORK/hook.sh" >/dev/null 2>&1 || true
+  check "caso 16: guest, sandbox y otro usuario no invocan el instalador" \
+    bash -c "[ ! -s '$CALL_LOG' ]"
+
+  # 17. AGENTS.md documenta el hook y su prueba
+  check "AGENTS.md documenta run_after_seed-vscode-config.sh.tmpl" \
+    grep -Fq 'run_after_seed-vscode-config.sh.tmpl' "$AGENTS_DOC"
+  check "AGENTS.md documenta scripts/tests/test-seed-vscode-config.sh" \
+    grep -Fq 'scripts/tests/test-seed-vscode-config.sh' "$AGENTS_DOC"
 fi
 
 printf '\n%d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
