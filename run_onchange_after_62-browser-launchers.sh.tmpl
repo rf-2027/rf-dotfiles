@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# run_onchange_after_62-browser-launchers.sh.tmpl
+# Refresca la caché de .desktop y reinicia Clavis tras instalar los overrides de
+# etiquetas de navegadores (dot_local/share/applications/*.desktop.tmpl).
+# browser-launchers hash: {{ include ".chezmoidata/browser-launchers.json" | sha256sum }}
+# ==============================================================================
+set -euo pipefail
+
+# Feature exclusiva del perfil clavis (misma deteccion que .chezmoiignore.tmpl).
+perfil="${CHEZMOI_PROFILE:-}"
+if [[ -z "$perfil" ]]; then
+  case "$(id -un 2>/dev/null || true)" in
+    niri-upstream|niri-haku) perfil="clavis-upstream" ;;
+    niri*) perfil="clavis" ;;
+    nyxuri|nyxuri-test|nyxuri-legacy) perfil="nyxuri" ;;
+    *) perfil="omarchy" ;;
+  esac
+fi
+if [[ "$perfil" != "clavis" ]]; then
+  echo "==> [browser-launchers] Perfil ${perfil}: sin overrides de etiquetas; omitiendo."
+  exit 0
+fi
+
+DESKTOP_DIR="$HOME/.local/share/applications"
+
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database "$DESKTOP_DIR" 2>/dev/null || true
+  echo "==> [browser-launchers] update-desktop-database en $DESKTOP_DIR."
+fi
+
+# Clavis cachea entradas e iconos al arrancar: sin reinicio no se ven las etiquetas nuevas.
+if systemctl --user is-active --quiet clavis-shell.service 2>/dev/null; then
+  systemctl --user restart clavis-shell.service
+  echo "==> [browser-launchers] clavis-shell.service reiniciado."
+elif command -v qs >/dev/null 2>&1; then
+  qs -c clavis -n
+  echo "==> [browser-launchers] Clavis recargado con qs."
+fi

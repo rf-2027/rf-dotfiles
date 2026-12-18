@@ -1,0 +1,17 @@
+{
+  "browser_launchers": {
+    "niri": {
+      "entries": {
+        "google-chrome.desktop": {"label": "C-25ASAB-25asab015@ujmd.edu.sv", "original": "Name=Google Chrome\n"},
+        "google-chrome-unstable.desktop": {"label": "C-UNSTABLE-sandraeli73r@gmail.com", "original": "Name=Google Chrome (unstable)\n"},
+        "google-chrome-beta.desktop": {"label": "C-BETA-quintanilladeflores@gmail.com", "original": "Name=Google Chrome (beta)\n"},
+        "google-chrome-canary.desktop": {"label": "C-CANARY-theprimeagen.sv@gmail.com", "original": "Name=Google Chrome (canary)\n"},
+        "microsoft-edge.desktop": {"label": "E-STABLE-fq211776@alumno.udb.edu.sv", "original": "Name=Microsoft Edge\n"},
+        "microsoft-edge-dev.desktop": {"label": "E-DEV-juanita.2021@outlook.com", "original": "Name=Microsoft Edge (dev)\n"},
+        "microsoft-edge-beta.desktop": {"label": "E-beta-lr_flores@outlook.com", "original": "Name=Microsoft Edge (beta)\n"},
+        "vivaldi-stable.desktop": {"label": "vivaldi-lucymilagrito@gmail.com", "original": "Name=Vivaldi\n"},
+        "vivaldi-snapshot.desktop": {"label": "vivaldi-snapshot-juanita.me.humillo@gmail.com", "original": "Name=Vivaldi (snapshot)\n"}
+      }
+    }
+  }
+}

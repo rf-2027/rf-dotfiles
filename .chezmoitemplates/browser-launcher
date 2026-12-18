@@ -1,0 +1,17 @@
+{{- $id := .id -}}
+{{- $root := .root -}}
+{{- $perfil := "niri" -}}
+{{- if eq $root.chezmoi.username "niri-classic" -}}{{- $perfil = "niri-classic" -}}{{- end -}}
+{{- $entradas := index $root.browser_launchers $perfil "entries" -}}
+{{- $e := and $entradas (index $entradas $id) -}}
+{{- $path := printf "/usr/share/applications/%s" $id -}}
+{{- if and $e (stat $path) -}}
+{{-   $orig := output "cat" $path -}}
+{{-   $from := $e.original -}}
+{{-   $to := printf "Name=%s\n" $e.label -}}
+{{-   $out := replace $from $to $orig -}}
+{{-   if eq $out $orig -}}
+{{-     fail (printf "browser-launcher: %s no contiene %q" $id $from) -}}
+{{-   end -}}
+{{-   $out | trimSuffix "\n" -}}
+{{- end -}}
