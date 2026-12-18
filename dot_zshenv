@@ -14,6 +14,9 @@ export BROWSER=google-chrome-stable
 # variables que bash, fish y environment.d.
 export GH_CONFIG_DIR="${GH_CONFIG_DIR:-$HOME/.config/gh}"
 export GIT_CONFIG_GLOBAL="${GIT_CONFIG_GLOBAL:-$HOME/.config/git/config}"
+# environment.d no expande %h: repara valores heredados con el placeholder literal.
+if [[ ${GH_CONFIG_DIR:-} == %h* ]]; then export GH_CONFIG_DIR="$HOME${GH_CONFIG_DIR#%h}"; fi
+if [[ ${GIT_CONFIG_GLOBAL:-} == %h* ]]; then export GIT_CONFIG_GLOBAL="$HOME${GIT_CONFIG_GLOBAL#%h}"; fi
 
 # Cloudflare local config (nunca versionado en git; archivos 0600 en ~/.config/cloudflare/)
 if [ -r "$HOME/.config/cloudflare/account-id" ]; then

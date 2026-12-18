@@ -64,7 +64,7 @@ for u in niri niri-test niri-haku; do
   apply_user "$u" "$dest"
   check "$u npmrc apunta a su home" grep -Fxq "prefix=$dest/.npm-global" "$dest/.npmrc"
   check "$u bashrc exporta el prefix" grep -Fq 'export NPM_CONFIG_PREFIX="$HOME/.npm-global"' "$dest/.bashrc"
-  check "$u environment.d usa %h" grep -Fxq 'NPM_CONFIG_PREFIX=%h/.npm-global' "$dest/.config/environment.d/15-npm-prefix.conf"
+  check "$u environment.d apunta a su home" grep -Fxq "NPM_CONFIG_PREFIX=$dest/.npm-global" "$dest/.config/environment.d/15-npm-prefix.conf"
   check "$u fish sintaxis válida" fish -n "$dest/.config/fish/conf.d/npm-prefix.fish"
   check "$u fish define el prefix" grep -Fq 'set -gx NPM_CONFIG_PREFIX $HOME/.npm-global' "$dest/.config/fish/conf.d/npm-prefix.fish"
 done

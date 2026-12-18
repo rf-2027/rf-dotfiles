@@ -7,6 +7,9 @@ export T3CODE_OTEL_SDK_DISABLED=true
 # variables que fish, zsh y environment.d.
 export GH_CONFIG_DIR="${GH_CONFIG_DIR:-$HOME/.config/gh}"
 export GIT_CONFIG_GLOBAL="${GIT_CONFIG_GLOBAL:-$HOME/.config/git/config}"
+# environment.d no expande %h: repara valores heredados con el placeholder literal.
+if [[ ${GH_CONFIG_DIR:-} == %h* ]]; then export GH_CONFIG_DIR="$HOME${GH_CONFIG_DIR#%h}"; fi
+if [[ ${GIT_CONFIG_GLOBAL:-} == %h* ]]; then export GIT_CONFIG_GLOBAL="$HOME${GIT_CONFIG_GLOBAL#%h}"; fi
 {{- $kakuProfile := env "CHEZMOI_PROFILE" }}
 {{- if or (and $kakuProfile (ne $kakuProfile "clavis-upstream")) (and (not $kakuProfile) (and (ne .chezmoi.username "niri-upstream") (ne .chezmoi.username "niri-haku"))) }}
 # KakuBoard: almacén SQLite compartido multi-usuario en cualquier bash.
