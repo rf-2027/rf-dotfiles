@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# Instala el CLI oficial de Mira (~/.mirasim/bin/mirasim) si falta y crea el
+# symlink ~/.local/bin/mirasim para tenerlo en PATH. No corre login ni toca
+# setting.json. Con RF_APPLY_FULL=1 un fallo real termina con exit != 0.
+set -euo pipefail
+
+{{- if or (eq .chezmoi.username "guest") (eq .chezmoi.username "sandbox") }}
+exit 0
+{{- else }}
+
+fail_or_warn() {
+  if [[ "${RF_APPLY_FULL:-0}" == 1 ]]; then
+    echo "==> [chezmoi] ERROR: apply completo (make apply*): $1 (código $2)." >&2
+    exit 1
+  fi
+  echo "==> [chezmoi] Aviso: $1 (código $2); omitiendo para no bloquear chezmoi."
+  exit 0
+}
+
+if [[ $EUID -eq 0 ]]; then
+  echo "==> [chezmoi] Omitiendo CLI de Mira: debe instalarse como usuario del escritorio, no como root."
+  exit 0
+fi
+
+CLI_HOME="${MIRASIM_HOME:-$HOME/.mirasim}"
+CLI_BIN="$CLI_HOME/bin/mirasim"
+CLI_LINK="$HOME/.local/bin/mirasim"
+DOWNLOAD_URL="https://mirasim.ai/d/linux-appimage-x64"
+CLI_CDN="https://cdn-assets.mirasim.ai/mirasim/releases"
+
+ensure_link() {
+  mkdir -p "$(dirname "$CLI_LINK")"
+  ln -sfn "$CLI_BIN" "$CLI_LINK"
+}
+
+if [[ -x "$CLI_BIN" ]]; then
+  ensure_link
+  echo "==> [chezmoi] [✓] CLI de Mira ya instalado ($CLI_BIN -> $CLI_LINK)."
+  exit 0
+fi
+
+for cmd in curl tar xz sha256sum; do
+  if ! command -v "$cmd" >/dev/null 2>&1; then
+    fail_or_warn "falta '$cmd' para instalar el CLI de Mira" 1
+  fi
+done
+
+case "$(uname -m)" in
+  x86_64|amd64) arch=x64 ;;
+  aarch64|arm64) arch=arm64 ;;
+  *) fail_or_warn "arquitectura no soportada para CLI de Mira ($(uname -m))" 1 ;;
+esac
+artifact="mirasim-linux-${arch}.tar.xz"
+
+echo "==> [chezmoi] Instalando CLI oficial de Mira para {{ .chezmoi.username }}..."
+final_url=""
+status=0
+final_url="$(curl -fsSIL --retry 3 -o /dev/null -w '%{url_effective}' "$DOWNLOAD_URL")" || status=$?
+if [[ $status -ne 0 ]]; then
+  fail_or_warn "no se pudo consultar la última versión de Mira" "$status"
+fi
+latest="$(sed -n 's|.*/Mira-\([0-9][0-9.]*\)-linux-x86_64\.AppImage.*|\1|p' <<<"$final_url")"
+if [[ -z "$latest" ]]; then
+  fail_or_warn "no se pudo determinar la versión publicada de Mira" 1
+fi
+
+url="$CLI_CDN/v${latest}/${artifact}"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+status=0
+curl -fsSL --retry 3 -o "$tmp/$artifact" "$url" || status=$?
+if [[ $status -ne 0 ]]; then
+  fail_or_warn "no se pudo descargar $artifact ($latest)" "$status"
+fi
+
+want="$(curl -fsSL --retry 3 "${url}.sha256" 2>/dev/null | awk '{ print $1 }')"
+if [[ -z "$want" ]]; then
+  want="$(curl -fsSL --retry 3 "$CLI_CDN/v${latest}/SHA256SUMS" 2>/dev/null \
+    | awk -v f="$artifact" '$2 == f { print $1; exit }')"
+fi
+got="$(sha256sum "$tmp/$artifact" | awk '{ print $1 }')"
+if [[ -z "$want" || "$want" != "$got" ]]; then
+  fail_or_warn "el SHA256 de $artifact no coincide" 1
+fi
+
+mkdir -p "$tmp/x"
+status=0
+tar --no-same-owner -xJf "$tmp/$artifact" -C "$tmp/x" || status=$?
+if [[ $status -ne 0 ]]; then
+  fail_or_warn "no se pudo descomprimir $artifact" "$status"
+fi
+
+src=""
+if [[ -f "$tmp/x/mirasim" ]]; then
+  src="$tmp/x/mirasim"
+else
+  src="$(find "$tmp/x" -type f -name mirasim | head -n1)"
+fi
+if [[ -z "$src" || ! -f "$src" ]]; then
+  fail_or_warn "el paquete $artifact no contiene el binario mirasim" 1
+fi
+
+mkdir -p "$CLI_HOME/bin"
+install -Dm755 "$src" "$CLI_BIN"
+ensure_link
+echo "==> [chezmoi] [✓] CLI de Mira $latest instalado en $CLI_BIN ($CLI_LINK)."
+{{- end }}
