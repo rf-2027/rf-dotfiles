@@ -1,6 +1,12 @@
 # t3code: sin telemetría en cualquier bash, también no interactivo.
 export T3CODE_TELEMETRY_ENABLED=false
 export T3CODE_OTEL_SDK_DISABLED=true
+
+# gh y git: credenciales y config global en ~/.config aunque XDG_CONFIG_HOME
+# apunte a otro directorio (los agentes de T3 Code lo redirigen). Mismas
+# variables que fish, zsh y environment.d.
+export GH_CONFIG_DIR="${GH_CONFIG_DIR:-$HOME/.config/gh}"
+export GIT_CONFIG_GLOBAL="${GIT_CONFIG_GLOBAL:-$HOME/.config/git/config}"
 {{- $kakuProfile := env "CHEZMOI_PROFILE" }}
 {{- if or (and $kakuProfile (ne $kakuProfile "clavis-upstream")) (and (not $kakuProfile) (and (ne .chezmoi.username "niri-upstream") (ne .chezmoi.username "niri-haku"))) }}
 # KakuBoard: almacén SQLite compartido multi-usuario en cualquier bash.

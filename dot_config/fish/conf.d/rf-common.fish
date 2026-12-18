@@ -18,6 +18,12 @@ set -g fish_greeting ""
 set -gx XDG_CONFIG_HOME $HOME/.config
 set -gx GOPATH $HOME/go
 
+# gh y git: credenciales y config global en ~/.config aunque XDG_CONFIG_HOME
+# apunte a otro directorio (los agentes de T3 Code lo redirigen). Mismas
+# variables que bash, zsh y environment.d.
+set -gx GH_CONFIG_DIR $HOME/.config/gh
+set -gx GIT_CONFIG_GLOBAL $HOME/.config/git/config
+
 if command -q rvim
     set -gx EDITOR rvim
     alias vim rvim
