@@ -4,8 +4,9 @@
 #
 # Guardas en orden:
 #   1. Lock exclusivo (flock -n): si ya hay una corrida, sale 0 sin ruido.
-#   2. Clon limpio: frena si hay rebase/merge/stash/HEAD suelto o cambios sin commitear.
-#   3. Remoto al día: frena tras git fetch si origin va adelante.
+#   2. Clon limpio: recupera un HEAD suelto sin commits propios; frena ante
+#      rebase/merge/stash o cambios sin commitear.
+#   3. Remoto: hace fast-forward si origin va adelante; frena solo si divergió.
 #   4. Integridad y cambios: verifica PRAGMA integrity_check y compara volcado canónico.
 #   5. Delega la subida a `make subir` (nunca corre bajar ni sync).
 set -euo pipefail
@@ -123,10 +124,19 @@ for marker in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD;
 done
 
 if ! git -C "$CLONE_DIR" symbolic-ref --quiet HEAD >/dev/null 2>&1; then
-  fail_alert "detached-head" \
-    "kaku-board: HEAD suelto en el clon" \
-    "$CLONE_DIR está en detached HEAD. Volvé a una rama antes de sincronizar." \
-    "HEAD suelto en $CLONE_DIR; abortando"
+  head_sha="$(git -C "$CLONE_DIR" rev-parse HEAD 2>/dev/null || true)"
+  if [[ -n "$head_sha" ]] &&
+     git -C "$CLONE_DIR" rev-parse --verify --quiet origin/main >/dev/null 2>&1 &&
+     git -C "$CLONE_DIR" merge-base --is-ancestor "$head_sha" origin/main; then
+    # HEAD suelto sin commits propios: reenganchar a la rama, no es un error.
+    git -C "$CLONE_DIR" checkout --quiet main
+    printf 'rf-kaku-board-sync: HEAD suelto reenganchado a main (%s)\n' "${head_sha:0:7}"
+  else
+    fail_alert "detached-head" \
+      "kaku-board: HEAD suelto en el clon" \
+      "$CLONE_DIR está en detached HEAD con commits propios. Volvé a una rama antes de sincronizar." \
+      "HEAD suelto en $CLONE_DIR; abortando"
+  fi
 fi
 
 if [[ -n "$(git -C "$CLONE_DIR" diff --name-only --diff-filter=U)" ]]; then
@@ -151,7 +161,7 @@ if [[ -n "$(git -C "$CLONE_DIR" status --porcelain -- "$DUMP_NAME")" ]] ||
     "hay cambios sin commitear en $CLONE_DIR; abortando"
 fi
 
-# Guarda 3: git fetch y verificar que origin no vaya adelante
+# Guarda 3: git fetch; si origin solo va adelante, fast-forward; frena si divergió
 branch="$(git -C "$CLONE_DIR" symbolic-ref --short HEAD 2>/dev/null || true)"
 if git -C "$CLONE_DIR" rev-parse --abbrev-ref --symbolic-full-name '@{u}' >/dev/null 2>&1; then
   upstream='@{u}'
@@ -172,11 +182,23 @@ if git -C "$CLONE_DIR" rev-parse --verify --quiet "$upstream" >/dev/null 2>&1; t
   behind="$(git -C "$CLONE_DIR" rev-list --count "HEAD..$upstream")"
   ahead="$(git -C "$CLONE_DIR" rev-list --count "$upstream..HEAD")"
 fi
+# origin solo va adelante (el clon no tiene commits propios): auto-reparar con
+# fast-forward. Si ambos lados tienen commits, es un conflicto real: frenar.
+if (( behind > 0 && ahead == 0 )); then
+  if ! git -C "$CLONE_DIR" merge --ff-only --quiet "$upstream" </dev/null; then
+    fail_alert "ff-failed" \
+      "kaku-board: no se pudo actualizar el clon" \
+      "Falló el fast-forward a $upstream en $CLONE_DIR; revisalo a mano." \
+      "git merge --ff-only $upstream falló en $CLONE_DIR"
+  fi
+  printf 'rf-kaku-board-sync: clon actualizado con fast-forward (%s commit(s) de %s)\n' "$behind" "$upstream"
+  behind=0
+fi
 if (( behind > 0 )); then
   fail_alert "remote-ahead" \
-    "kaku-board: origin tiene cambios más nuevos" \
-    "Hay $behind commit(s) nuevos en $upstream. Revisá $CLONE_DIR manualmente antes de sincronizar." \
-    "$upstream va $behind commit(s) adelante de $CLONE_DIR; no se sube automáticamente"
+    "kaku-board: origin y el clon divergieron" \
+    "Hay $behind commit(s) en $upstream y $ahead local(es) sin subir. Resolvé $CLONE_DIR a mano." \
+    "$upstream va $behind commit(s) adelante y el clon $ahead propio(s); conflicto real, no se sube automáticamente"
 fi
 
 # Guarda 4: integridad de SQLite y detección de cambios con volcado canónico

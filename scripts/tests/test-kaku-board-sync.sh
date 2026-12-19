@@ -209,22 +209,72 @@ check "commit local pendiente: remoto contiene el cambio pendiente" remote_board
 check "commit local pendiente: limpia la alerta previa tras empujar" [ ! -e "$C_STRANDED/state/last-alert" ]
 
 # --- 4. Origin adelante -------------------------------------------------------
+# 4a. origin solo adelante (clon sin commits propios): auto-repara con fast-forward y sube.
 C_AHEAD="$(setup_case ahead)"
 printf '%s\n' '-- cambio remoto' >> "$C_AHEAD/peer/board.sql"
 git_iso -C "$C_AHEAD/peer" add board.sql
 git_iso -C "$C_AHEAD/peer" commit --quiet -m "remote update"
 git_iso -C "$C_AHEAD/peer" push --quiet
 sqlite3 "$C_AHEAD/store/OpenBoard.sqlite" "INSERT INTO tasks(title) VALUES ('Cambio local');"
-r_head_before="$(remote_head "$C_AHEAD")"
-c_head_before="$(git_iso -C "$C_AHEAD/clone" rev-parse HEAD)"
-board_hash_before="$(file_sha "$C_AHEAD/clone/board.sql")"
 rc=0
 run_sync "$C_AHEAD" >/dev/null 2>&1 || rc=$?
-check "origin adelante: sale distinto de 0" [ "$rc" -ne 0 ]
-check "origin adelante: no altera HEAD remoto" [ "$(remote_head "$C_AHEAD")" = "$r_head_before" ]
-check "origin adelante: no altera HEAD del clon local" [ "$(git_iso -C "$C_AHEAD/clone" rev-parse HEAD)" = "$c_head_before" ]
-check "origin adelante: no toca board.sql del clon local" [ "$(file_sha "$C_AHEAD/clone/board.sql")" = "$board_hash_before" ]
-check "origin adelante: emite notificación" [ "$(notify_count "$C_AHEAD")" -eq 1 ]
+check "origin adelante sin commits propios: sale con 0 (auto-repara)" [ "$rc" -eq 0 ]
+check "origin adelante sin commits propios: remoto contiene el cambio local" remote_board_has "$C_AHEAD" "Cambio local"
+check "origin adelante sin commits propios: el commit ajeno queda como ancestro" \
+  git_iso --git-dir="$C_AHEAD/remote.git" merge-base --is-ancestor "$(git_iso -C "$C_AHEAD/peer" rev-parse HEAD)" refs/heads/main
+check "origin adelante sin commits propios: no emite notificación" [ "$(notify_count "$C_AHEAD")" -eq 0 ]
+
+# 4b. Divergencia real (clon con commit propio + origin adelante): frena.
+C_DIVERGE="$(setup_case diverge)"
+printf '%s\n' '-- cambio remoto' >> "$C_DIVERGE/peer/board.sql"
+git_iso -C "$C_DIVERGE/peer" add board.sql
+git_iso -C "$C_DIVERGE/peer" commit --quiet -m "remote update"
+git_iso -C "$C_DIVERGE/peer" push --quiet
+printf '%s\n' '-- commit local propio' >> "$C_DIVERGE/clone/board.sql"
+git_iso -C "$C_DIVERGE/clone" commit -aqm "local update"
+sqlite3 "$C_DIVERGE/store/OpenBoard.sqlite" "INSERT INTO tasks(title) VALUES ('Cambio divergente');"
+r_head_before="$(remote_head "$C_DIVERGE")"
+c_head_before="$(git_iso -C "$C_DIVERGE/clone" rev-parse HEAD)"
+board_hash_before="$(file_sha "$C_DIVERGE/clone/board.sql")"
+rc=0
+run_sync "$C_DIVERGE" >/dev/null 2>&1 || rc=$?
+check "divergencia real: sale distinto de 0" [ "$rc" -ne 0 ]
+check "divergencia real: no altera HEAD remoto" [ "$(remote_head "$C_DIVERGE")" = "$r_head_before" ]
+check "divergencia real: no altera HEAD del clon local" [ "$(git_iso -C "$C_DIVERGE/clone" rev-parse HEAD)" = "$c_head_before" ]
+check "divergencia real: no toca board.sql del clon local" [ "$(file_sha "$C_DIVERGE/clone/board.sql")" = "$board_hash_before" ]
+check "divergencia real: emite notificación" [ "$(notify_count "$C_DIVERGE")" -eq 1 ]
+
+# 4c. HEAD suelto sin commits propios: reengancha a main y sube.
+C_DETACHED="$(setup_case detached)"
+git_iso -C "$C_DETACHED/clone" checkout --quiet --detach HEAD
+sqlite3 "$C_DETACHED/store/OpenBoard.sqlite" "INSERT INTO tasks(title) VALUES ('Tras HEAD suelto');"
+rc=0
+run_sync "$C_DETACHED" >/dev/null 2>&1 || rc=$?
+check "HEAD suelto sin commits propios: sale con 0 (auto-repara)" [ "$rc" -eq 0 ]
+check "HEAD suelto sin commits propios: reengancha a main" \
+  [ "$(git_iso -C "$C_DETACHED/clone" symbolic-ref --short HEAD)" = "main" ]
+check "HEAD suelto sin commits propios: remoto contiene el cambio local" \
+  remote_board_has "$C_DETACHED" "Tras HEAD suelto"
+check "HEAD suelto sin commits propios: no emite notificación" [ "$(notify_count "$C_DETACHED")" -eq 0 ]
+
+# 4d. HEAD suelto con commits propios: frena.
+C_DETACHED_OWN="$(setup_case detached-own)"
+printf '%s\n' '-- commit propio en detached' >> "$C_DETACHED_OWN/clone/board.sql"
+git_iso -C "$C_DETACHED_OWN/clone" commit -aqm "own detached commit"
+git_iso -C "$C_DETACHED_OWN/clone" checkout --quiet --detach HEAD
+sqlite3 "$C_DETACHED_OWN/store/OpenBoard.sqlite" "INSERT INTO tasks(title) VALUES ('Detached propio');"
+r_head_before="$(remote_head "$C_DETACHED_OWN")"
+c_head_before="$(git_iso -C "$C_DETACHED_OWN/clone" rev-parse HEAD)"
+board_hash_before="$(file_sha "$C_DETACHED_OWN/clone/board.sql")"
+rc=0
+run_sync "$C_DETACHED_OWN" >/dev/null 2>&1 || rc=$?
+check "HEAD suelto con commits propios: sale distinto de 0" [ "$rc" -ne 0 ]
+check "HEAD suelto con commits propios: no altera HEAD remoto" [ "$(remote_head "$C_DETACHED_OWN")" = "$r_head_before" ]
+check "HEAD suelto con commits propios: no altera HEAD del clon local" \
+  [ "$(git_iso -C "$C_DETACHED_OWN/clone" rev-parse HEAD)" = "$c_head_before" ]
+check "HEAD suelto con commits propios: no toca board.sql del clon local" \
+  [ "$(file_sha "$C_DETACHED_OWN/clone/board.sql")" = "$board_hash_before" ]
+check "HEAD suelto con commits propios: emite notificación" [ "$(notify_count "$C_DETACHED_OWN")" -eq 1 ]
 
 # --- 5. Clon a medias (rebase, stash, board.sql sin commitear) ----------------
 # 5a. Rebase en curso
@@ -719,6 +769,12 @@ check "AGENTS.md documenta scripts/tests/test-kaku-board-sync.sh" \
   grep -Fq 'scripts/tests/test-kaku-board-sync.sh' "$AGENTS_DOC"
 check "AGENTS.md documenta cómo desactivar el timer" \
   grep -Fq 'systemctl --user disable --now rf-kaku-board-sync.timer' "$AGENTS_DOC"
+check "AGENTS.md documenta auto-reparación con fast-forward" \
+  grep -Fq 'fast-forward' "$AGENTS_DOC"
+check "AGENTS.md documenta reenganche de HEAD suelto sin commits propios" \
+  grep -Fq 'HEAD está suelto sin commits propios' "$AGENTS_DOC"
+check "AGENTS.md documenta freno solo ante conflicto real" \
+  grep -Fq 'conflicto real' "$AGENTS_DOC"
 
 printf '\n%d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]
