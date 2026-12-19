@@ -221,7 +221,7 @@ run_sync "$C_AHEAD" >/dev/null 2>&1 || rc=$?
 check "origin adelante sin commits propios: sale con 0 (auto-repara)" [ "$rc" -eq 0 ]
 check "origin adelante sin commits propios: remoto contiene el cambio local" remote_board_has "$C_AHEAD" "Cambio local"
 check "origin adelante sin commits propios: el commit ajeno queda como ancestro" \
-  git_iso --git-dir="$C_AHEAD/remote.git" merge-base --is-ancestor "$(git_iso -C "$C_AHEAD/peer" rev-parse HEAD~1)" refs/heads/main
+  git_iso --git-dir="$C_AHEAD/remote.git" merge-base --is-ancestor "$(git_iso -C "$C_AHEAD/peer" rev-parse HEAD)" refs/heads/main
 check "origin adelante sin commits propios: no emite notificación" [ "$(notify_count "$C_AHEAD")" -eq 0 ]
 
 # 4b. Divergencia real (clon con commit propio + origin adelante): frena.
