@@ -171,6 +171,8 @@ Al modificar `.chezmoidata/packages.json`, Chezmoi detecta el cambio de hash en 
 
 `run_before_02-splayer-desktop.sh.tmpl` corre en cada apply. `splayer-next-bin` instala `/usr/share/icons/hicolor/512x512/apps/SPlayer-Next.png` y el `.desktop` pide `Icon=splayer-next`; el tema distingue mayúsculas y el dock y Spotlight muestran el icono genérico. `Exec` apunta a `/usr/local/bin/splayer-next`, que el paquete no crea (el binario es `/usr/bin/splayer-next`). El script deja en `~/.local/share/applications/top.imsyy.splayer_next.desktop` la misma ficha con `Icon=SPlayer-Next` y el `Exec` del paquete, y la borra si el paquete ya viene corregido o si no está instalado. No toca un `.desktop` del usuario sin la marca `# rf-dotfiles`. Prueba: `scripts/tests/test-splayer-desktop.sh`.
 
+`run_before_03-hicolor-icons.sh.tmpl` corre en cada apply, después de instalar paquetes. Si un `.desktop` pide un `Icon=` que el tema activo no resuelve y existe una fuente (por ejemplo solo `hicolor/1024x1024`, tamaño que `index.theme` no lista), rasteriza PNG de 256 y 48 en `~/.local/share/icons/hicolor/{256x256,48x48}/apps/`, el mismo par que publica `ravn-webapps`. Las copias quedan anotadas en `~/.local/state/rf-dotfiles/hicolor-icons.list` y se borran cuando el tema ya resuelve el nombre sin ellas o cuando el lanzador desaparece. No pisa un PNG de usuario que el hook no escribió. Si cambió algún icono y `clavis-shell.service` está activo, reinicia Clavis porque cachea iconos al arrancar. Prueba: `scripts/tests/test-hicolor-icons.sh`.
+
 ---
 
 ## 🖥️ Display Manager (SDDM canónico, greetd enmascarado)
