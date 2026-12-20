@@ -21,6 +21,9 @@ def get_focused_window():
 
 def main():
     focused = get_focused_window()
+    if focused and focused.get("is_floating"):
+        subprocess.run(["niri", "msg", "action", "maximize-window-to-edges"])
+        return
     if not focused or "layout" not in focused or not focused["layout"]:
         subprocess.run(["niri", "msg", "action", "expand-column-to-available-width"])
         return
