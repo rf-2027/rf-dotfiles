@@ -91,6 +91,7 @@ Uploads-Gracie
 Vaughan
 00-ipv4-prefer.sh
 00-linuxmobile-repo.sh
+00-xdg-trash.sh
 01-install-packages.sh
 01-upgrade-ravn-webapps.sh
 02-install-system-tools.sh
@@ -240,6 +241,7 @@ t3code-telemetry.sh
 
 # Statusline de Grok, skills-sync, repos-sync y kaku-board: todas las secciones, excepto guest y sandbox
 {{ if or (eq .chezmoi.username "guest") (eq .chezmoi.username "sandbox") }}
+00-xdg-trash.sh
 .grok/statusline.sh
 .config/ravn-wt/**
 .local/bin/rf-kaku-board-sync
