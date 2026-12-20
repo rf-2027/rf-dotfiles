@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# run_onchange_after_install-zaly.sh.tmpl
+# Instala/actualiza el CLI de zaly (@zaly/cli). Usa pnpm global si está
+# disponible; si no, npm con el prefix de ~/.npmrc (~/.npm-global).
+# Se re-ejecuta solo cuando cambia ZALY_VERSION (chezmoi hashea el contenido).
+# ==============================================================================
+set -euo pipefail
+
+ZALY_VERSION="0.12.0"
+
+echo "==> [chezmoi] Instalando/actualizando zaly $ZALY_VERSION para {{ .chezmoi.username }}..."
+
+if command -v zaly >/dev/null 2>&1 && [[ "$(zaly --version 2>/dev/null)" == "$ZALY_VERSION" ]]; then
+  echo "==> [chezmoi] zaly $ZALY_VERSION ya está instalado."
+  exit 0
+fi
+
+fail_or_warn() {
+  if [[ "${RF_APPLY_FULL:-0}" == 1 ]]; then
+    echo "==> [chezmoi] ERROR: apply completo (make apply*): $1 (código $2)." >&2
+    exit 1
+  fi
+  echo "==> [chezmoi] Aviso: $1 (código $2); omitiendo para no bloquear chezmoi."
+  exit 0
+}
+
+status=0
+if command -v pnpm >/dev/null 2>&1; then
+  pnpm add -g "@zaly/cli@$ZALY_VERSION" || status=$?
+elif command -v npm >/dev/null 2>&1; then
+  npm install -g "@zaly/cli@$ZALY_VERSION" || status=$?
+else
+  fail_or_warn "no hay pnpm ni npm para instalar zaly" 127
+fi
+
+if [[ $status -ne 0 ]]; then
+  fail_or_warn "falló la instalación de zaly $ZALY_VERSION" "$status"
+fi
+
+if command -v zaly >/dev/null 2>&1; then
+  echo "==> [chezmoi] zaly instalado: $(zaly --version 2>/dev/null)."
+else
+  fail_or_warn "zaly se instaló pero no está en PATH" 127
+fi

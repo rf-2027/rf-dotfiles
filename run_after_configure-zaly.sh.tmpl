@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# run_after_configure-zaly.sh.tmpl
+# Corre en cada apply. Mezcla el fragmento canónico scripts/zaly-settings.json
+# en ~/.config/zaly/config.json sin pisar "resources" (aprobaciones que guarda
+# zaly) ni "mcp" (lo escribe run_after_configure-agent-mcps.sh.tmpl).
+# Idempotente: si no hay cambios, no reescribe el archivo.
+# ==============================================================================
+set -euo pipefail
+
+CONFIG_DIR="{{ .chezmoi.homeDir }}/.config/zaly"
+CONFIG_FILE="$CONFIG_DIR/config.json"
+FRAGMENT="{{ .chezmoi.sourceDir }}/scripts/zaly-settings.json"
+
+echo "==> [chezmoi] Configurando zaly para {{ .chezmoi.username }}..."
+
+profile_user="{{ .chezmoi.username }}"
+if [[ "$profile_user" == "guest" || "$profile_user" == "sandbox" ]]; then
+  echo "==> [chezmoi] Perfil invitado/sandbox: se omite la configuración de zaly."
+  exit 0
+fi
+
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "==> [chezmoi] Error: python3 no está disponible para configurar zaly." >&2
+  exit 1
+fi
+
+mkdir -p "$CONFIG_DIR"
+
+tmp_file=""
+trap 'rm -f "${tmp_file:-}"' EXIT
+
+tmp_file="$(mktemp "${CONFIG_DIR}/config.json.tmp.XXXXXX")"
+python3 - "$CONFIG_FILE" "$FRAGMENT" >"$tmp_file" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+config_path, fragment_path = Path(sys.argv[1]), Path(sys.argv[2])
+
+data = {}
+if config_path.exists() and config_path.read_text(encoding="utf-8").strip():
+    data = json.loads(config_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise SystemExit(f"{config_path} no contiene un objeto JSON; no se reescribe.")
+
+fragment = json.loads(fragment_path.read_text(encoding="utf-8"))
+
+
+def merge(base, extra):
+    for key, value in extra.items():
+        if isinstance(value, dict) and isinstance(base.get(key), dict):
+            merge(base[key], value)
+        else:
+            base[key] = value
+
+
+merge(data, fragment)
+print(json.dumps(data, indent=2, ensure_ascii=False))
+PY
+
+if [[ -f "$CONFIG_FILE" ]] && cmp -s "$tmp_file" "$CONFIG_FILE"; then
+  echo "==> [chezmoi] zaly ya está configurado en $CONFIG_FILE."
+  rm -f "$tmp_file"
+  tmp_file=""
+  exit 0
+fi
+
+if [[ -f "$CONFIG_FILE" ]]; then
+  chmod --reference="$CONFIG_FILE" "$tmp_file"
+else
+  chmod 600 "$tmp_file"
+fi
+mv "$tmp_file" "$CONFIG_FILE"
+tmp_file=""
+
+echo "==> [chezmoi] zaly configurado en $CONFIG_FILE."

@@ -214,6 +214,16 @@ check "niri: AGY mcp_config.json deja openboard, tinyfish, ticktick, honcho (y N
   ' "$h/.gemini/config/mcp_config.json" >/dev/null
 check "niri: con clave, mcp_config.json queda en 600" \
   [ "$(stat -c %a "$h/.gemini/config/mcp_config.json")" == "600" ]
+check "niri: zaly deja openboard, tinyfish, ticktick y honcho con los headers de zaly" \
+  jq -e --arg auth "Bearer hch-test-key" '
+    .mcp.openboard == {"type":"stdio","command":"kaku-board","args":["mcp"],"env":{"OPENBOARD_STORE":"/z/kaku-board/OpenBoard.sqlite"}}
+    and .mcp.tinyfish == {"type":"http","url":"https://agent.tinyfish.ai/mcp"}
+    and .mcp.ticktick == {"type":"http","url":"https://mcp.ticktick.com"}
+    and .mcp.honcho == {"type":"http","url":"https://mcp.honcho.dev","headers":{"X-Honcho-Plugin":"zaly","X-Honcho-Workspace-ID":"UNICA","Authorization":$auth}}
+    and (.mcp | has("cloudflare") | not)
+  ' "$h/.config/zaly/config.json" >/dev/null
+check "niri: zaly config.json queda en 600" \
+  [ "$(stat -c %a "$h/.config/zaly/config.json")" == "600" ]
 check "niri: Cursor deja openboard y cloudflare" \
   jq -e '
     .mcpServers.openboard == {"command":"kaku-board","args":["mcp"],"env":{"OPENBOARD_STORE":"/z/kaku-board/OpenBoard.sqlite"}}
@@ -242,6 +252,7 @@ i_grok="$(stat -c %i "$h/.grok/config.toml")"
 i_agy="$(stat -c %i "$h/.gemini/config/mcp_config.json")"
 i_cur="$(stat -c %i "$h/.cursor/mcp.json")"
 i_oc="$(stat -c %i "$h/.config/opencode/opencode.json")"
+i_zaly="$(stat -c %i "$h/.config/zaly/config.json")"
 agents_md_lines="$(wc -l < "$h/.gemini/AGENTS.md")"
 : > "$h/state/grok.log"
 : > "$h/state/agy.log"
@@ -256,6 +267,8 @@ check "niri segunda corrida: mismos inodes en los 4 clientes" \
   bash -c '[ "$1" = "$(stat -c %i "$5")" ] && [ "$2" = "$(stat -c %i "$6")" ] && [ "$3" = "$(stat -c %i "$7")" ] && [ "$4" = "$(stat -c %i "$8")" ]' \
     _ "$i_grok" "$i_agy" "$i_cur" "$i_oc" \
     "$h/.grok/config.toml" "$h/.gemini/config/mcp_config.json" "$h/.cursor/mcp.json" "$h/.config/opencode/opencode.json"
+check "niri segunda corrida: mismo inode en zaly" \
+  [ "$i_zaly" = "$(stat -c %i "$h/.config/zaly/config.json")" ]
 
 # --- Caso 2: niri-classic sin clave Honcho ------------------------------------
 h="$(mktemp -d "$WORK/niri-classic.XXXX")"
