@@ -71,6 +71,7 @@ x-scheme-handler/pine=pine-desktop.desktop
 x-scheme-handler/t3code=com.t3tools.T3Code.desktop
 x-scheme-handler/claude-cli=claude-code-url-handler.desktop
 x-scheme-handler/zcode=zcode.desktop
+x-scheme-handler/cumora=cumora.desktop
 
 [Added Associations]
 x-scheme-handler/http=google-chrome.desktop;

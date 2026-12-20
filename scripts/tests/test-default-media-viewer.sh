@@ -8,7 +8,8 @@
 #   rf-omaview.desktop.
 # - Los tipos coinciden con los declarados por el .desktop del fork cuando está
 #   instalado (rf-omaview.desktop o, todavía, omaview.desktop).
-# - dot_config/rf-omaview/config.json fija moveDirectory=/z/wallpaper-collection.
+# - dot_config/rf-omaview/config.json fija moveDirectory=/z/wallpaper-collection
+#   y favoriteDirectory=/z/wallpaper-collection/favorites.
 # - .chezmoidata/packages.json declara rf-omaview y conserva imv (quicklook).
 # - rf-stack-update mantiene rf-omaview actualizado.
 # - AGENTS.md documenta el cambio.
@@ -61,6 +62,8 @@ fi
 check "config.json existe" [ -f "$CONFIG" ]
 check "config.json fija moveDirectory" \
   grep -Fq '"/z/wallpaper-collection"' "$CONFIG"
+check "config.json fija favoriteDirectory" \
+  grep -Fq '"/z/wallpaper-collection/favorites"' "$CONFIG"
 check "packages.json declara rf-omaview" \
   grep -Fq '"rf-omaview"' "$PACKAGES"
 check "packages.json ya no declara omarchy/omaview" \

@@ -734,10 +734,20 @@ binds {
     Mod+Alt+N repeat=false hotkey-overlay-title="Night Light: Toggle" { spawn-sh "clavis-toggle-night.sh"; }
 
     // Quick selection translation (English <-> Spanish)
-    Mod+Alt+E repeat=false hotkey-overlay-title="Translate Selection" { spawn-sh "clavis-translate.sh"; }
+    Mod+Alt+X repeat=false hotkey-overlay-title="Translate Selection" { spawn-sh "clavis-translate.sh"; }
+
+    // Clavis quick actions
+    Mod+Alt+B repeat=false hotkey-overlay-title="Bars: Toggle (Zen Mode)" { spawn-sh "clavis-toggle-bars.sh"; }
+    Mod+Alt+A repeat=false hotkey-overlay-title="Animations: Cycle Preset" { spawn-sh "clavis-cycle-animations.sh"; }
+    Mod+Alt+Y repeat=false hotkey-overlay-title="Transparency: Toggle" { spawn-sh "clavis-toggle-transparency.sh"; }
+    Mod+Alt+T repeat=false hotkey-overlay-title="Sticky Window: Toggle" { spawn-sh "clavis-sticky-toggle.sh"; }
+    Mod+Alt+C repeat=false hotkey-overlay-title="Clipboard History: Fuzzel" { spawn-sh "cliphist list | fuzzel --dmenu | cliphist decode | wl-copy"; }
+    Mod+Alt+Z repeat=false hotkey-overlay-title="Television: Scratchpad" { spawn-sh "clavis-tv.sh"; }
+    Mod+Alt+G repeat=false hotkey-overlay-title="Maximize All: Toggle" { spawn-sh "clavis-toggle-maximize-all.sh"; }
+    Mod+Alt+Shift+G repeat=false hotkey-overlay-title="Expand: Toggle" { spawn-sh "clavis-expand-toggle.sh"; }
 
     // Quick date and time OSD notification
-    Mod+Alt+T repeat=false hotkey-overlay-title="Date &amp; Time Notice" { spawn-sh "clavis-time-notice.sh"; }
+    Mod+Alt+Shift+T repeat=false hotkey-overlay-title="Date &amp; Time Notice" { spawn-sh "clavis-time-notice.sh"; }
 
     // Quick wallpaper / video favorite slots (1..9)
     Mod+Shift+1 hotkey-overlay-title="Wallpaper Slot 1" { spawn "clavis-wallpaper-slot.sh" "1"; }
