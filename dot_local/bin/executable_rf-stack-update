@@ -3,6 +3,7 @@
 #   agy            mise: antigravity-cli
 #   opencode       mise; lo instala si falta
 #   cursor-bin, antigravity, grok-bot, zcode, monocode-git   pacman
+#   rf-omaview                                          pacman ([omarchy-personal])
 #   antigravity-ide                     pacman si está en un repo, si no AUR
 # Uso: rf-stack-update
 # El timer de usuario lo corre cada hora y actualiza zcode si está instalado. Sin cambios y sin fallos, no notifica.
@@ -281,6 +282,7 @@ if refresh_pacman; then
   upgrade_pkg zcode
   upgrade_pkg antigravity-ide
   ensure_pkg monocode-git
+  upgrade_pkg rf-omaview
 fi
 
 if ((${#updated[@]})); then
