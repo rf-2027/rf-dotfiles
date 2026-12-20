@@ -38,6 +38,12 @@
       "path": ".config/opencode/opencode.json",
       "container_path": ["mcp", "servers"],
       "dialect": "opencode"
+    },
+    "zaly": {
+      "format": "json",
+      "path": ".config/zaly/config.json",
+      "container_path": ["mcp"],
+      "dialect": "zaly"
     }
   },
   "servers": {
@@ -49,19 +55,19 @@
       "env": {
         "OPENBOARD_STORE": "/z/kaku-board/OpenBoard.sqlite"
       },
-      "clients": ["agy", "grok", "cursor", "opencode"]
+      "clients": ["agy", "grok", "cursor", "opencode", "zaly"]
     },
     "tinyfish": {
       "group": "personal-agents",
       "transport": "http",
       "url": "https://agent.tinyfish.ai/mcp",
-      "clients": ["agy", "grok"]
+      "clients": ["agy", "grok", "zaly"]
     },
     "ticktick": {
       "group": "personal-agents",
       "transport": "http",
       "url": "https://mcp.ticktick.com",
-      "clients": ["agy", "grok"]
+      "clients": ["agy", "grok", "zaly"]
     },
     "honcho": {
       "group": "personal-agents",
@@ -83,9 +89,12 @@
         },
         "opencode": {
           "X-Honcho-Plugin": "opencode"
+        },
+        "zaly": {
+          "X-Honcho-Plugin": "zaly"
         }
       },
-      "clients": ["agy", "grok"]
+      "clients": ["agy", "grok", "zaly"]
     },
     "cloudflare": {
       "group": "personal-agents",

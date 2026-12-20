@@ -3,7 +3,7 @@
 
 Reads a single declarative catalog (.chezmoidata/mcp-servers.json) and
 idempotently converges MCP server entries across configured AI clients
-(AGY/Gemini, Grok, Cursor, OpenCode, and future clients such as Codex).
+(AGY/Gemini, Grok, Cursor, OpenCode, zaly, and future clients such as Codex).
 
 Design invariants:
 - Single Source of Truth: adding a new server or client happens in the
@@ -197,6 +197,24 @@ def build_client_entry(
         if headers:
             entry["headers"] = headers
         return entry, False
+
+    if dialect == "zaly":
+        if transport == "stdio":
+            entry = {
+                "type": "stdio",
+                "command": spec["command"],
+                "args": list(spec.get("args", [])),
+            }
+            if spec.get("env"):
+                entry["env"] = dict(spec["env"])
+            return entry, False
+
+        token = read_secret_token(home, rel_token)
+        headers = merged_headers(spec, client_name, token)
+        entry = {"type": "http", "url": spec["url"]}
+        if headers:
+            entry["headers"] = headers
+        return entry, bool(token)
 
     fail(f"dialecto de cliente MCP no soportado: {dialect!r}")
     raise AssertionError("unreachable")
