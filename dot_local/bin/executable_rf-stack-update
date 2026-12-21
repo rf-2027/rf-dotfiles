@@ -4,7 +4,8 @@
 #   opencode       mise; lo instala si falta
 #   claude         mise: claude o claude-code (solo si ya está)
 #   cursor-bin, antigravity, grok-bot, zcode, monocode-git   pacman
-#   t3code-bin, hermes-agent-bin, dsh-desktop-linux          pacman (si ya están)
+#   t3code-bin, hermes-agent-bin                             pacman (si ya están)
+#   dsh-desktop-linux      GitHub Releases (pacman -U; si ya está)
 #   rf-omaview                                          pacman ([omarchy-personal])
 #   antigravity-ide                     pacman si está en un repo, si no AUR
 #   pine, mira, takt, infinitary   haku-subq-setup/bin/update-*.sh
@@ -15,7 +16,7 @@
 set -euo pipefail
 
 if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
-  sed -n '2,14p' "$0"
+  sed -n '2,15p' "$0"
   exit 0
 fi
 
@@ -409,6 +410,93 @@ skip_atomic() {
   fi
 }
 
+# dsh-desktop-linux no está en repos ni en AUR: se instala como .pkg.tar.zst
+# desde GitHub Releases de ffyfox/dsh-desktop-linux (mismo criterio que
+# setup-subq-deepseek-harness.sh). Solo actualiza si ya está instalado.
+upgrade_dsh_desktop() {
+  local before json arch pkg_line sums_url asset_name pkg_url available dir
+  before="$(pkg_ver dsh-desktop-linux)"
+  if [[ -z "$before" ]]; then
+    note_skip dsh-desktop-linux "no instalado"
+    return 0
+  fi
+  if ! command -v jq >/dev/null 2>&1; then
+    note_fail dsh-desktop-linux "jq no está en PATH"
+    return 0
+  fi
+  arch="${RF_DSH_DESKTOP_ARCH:-$(uname -m)}"
+  if [[ -n "${RF_DSH_DESKTOP_RELEASE_JSON:-}" ]]; then
+    if ! json="$(cat "$RF_DSH_DESKTOP_RELEASE_JSON")"; then
+      note_fail dsh-desktop-linux "no se pudo leer el JSON del release"
+      return 0
+    fi
+  else
+    if ! command -v curl >/dev/null 2>&1; then
+      note_fail dsh-desktop-linux "curl no está en PATH"
+      return 0
+    fi
+    if ! json="$(curl -fsSL --retry 3 -H 'Accept: application/vnd.github+json' \
+      "${RF_DSH_DESKTOP_API:-https://api.github.com/repos/ffyfox/dsh-desktop-linux/releases/latest}")"; then
+      note_fail dsh-desktop-linux "no se pudo consultar GitHub Releases"
+      return 0
+    fi
+  fi
+  if ! pkg_line="$(jq -r --arg arch "$arch" '
+    [.assets[]
+      | select(.name | test("^dsh-desktop-linux-.+-" + $arch + "\\.pkg\\.tar\\.zst$"))
+      | .name + "\t" + .browser_download_url] | .[0] // empty
+  ' <<<"$json")"; then
+    note_fail dsh-desktop-linux "JSON del release inválido"
+    return 0
+  fi
+  if ! sums_url="$(jq -r '
+    [.assets[] | select(.name == "SHA256SUMS") | .browser_download_url] | .[0] // empty
+  ' <<<"$json")"; then
+    note_fail dsh-desktop-linux "JSON del release inválido"
+    return 0
+  fi
+  if [[ -z "$pkg_line" || -z "$sums_url" ]]; then
+    note_fail dsh-desktop-linux "el release no tiene .pkg.tar.zst o SHA256SUMS"
+    return 0
+  fi
+  asset_name="${pkg_line%%$'\t'*}"
+  pkg_url="${pkg_line#*$'\t'}"
+  available="${asset_name#dsh-desktop-linux-}"
+  available="${available%-"${arch}".pkg.tar.zst}"
+  if [[ -z "$available" || "$available" == "$asset_name" ]]; then
+    note_fail dsh-desktop-linux "no se pudo extraer la versión del asset"
+    return 0
+  fi
+  if [[ "$(vercmp "$available" "$before")" -le 0 ]]; then
+    note_same dsh-desktop-linux "$before"
+    return 0
+  fi
+  dir="$(mktemp -d)"
+  if ! command -v curl >/dev/null 2>&1; then
+    note_fail dsh-desktop-linux "curl no está en PATH"
+    rm -rf "$dir"
+    return 0
+  fi
+  if ! curl -fL --retry 3 -o "$dir/$asset_name" "$pkg_url" \
+    || ! curl -fL --retry 3 -o "$dir/SHA256SUMS" "$sums_url"; then
+    note_fail dsh-desktop-linux "no se pudo descargar el paquete o SHA256SUMS"
+    rm -rf "$dir"
+    return 0
+  fi
+  if ! (cd "$dir" && sha256sum -c --ignore-missing SHA256SUMS); then
+    note_fail dsh-desktop-linux "SHA256SUMS no valida el paquete"
+    rm -rf "$dir"
+    return 0
+  fi
+  if ! "${sudo_cmd[@]}" pacman -U --noconfirm "$dir/$asset_name"; then
+    note_fail dsh-desktop-linux "pacman -U falló"
+    rm -rf "$dir"
+    return 0
+  fi
+  rm -rf "$dir"
+  note_update dsh-desktop-linux "$before" "$(pkg_ver dsh-desktop-linux)"
+}
+
 upgrade_pkg() {
   local pkg=$1 before remote
   before="$(pkg_ver "$pkg")"
@@ -506,6 +594,7 @@ rf_stack_update_main() {
   upgrade_subq_script infinitary update-infinitary.sh infinitary_ver
   upgrade_npm_global "@deepseek-ai/dsh" dsh
   skip_atomic
+  upgrade_dsh_desktop
 
   if refresh_pacman; then
     upgrade_pkg cursor-bin
@@ -514,7 +603,6 @@ rf_stack_update_main() {
     upgrade_pkg zcode
     upgrade_pkg t3code-bin
     upgrade_pkg hermes-agent-bin
-    upgrade_pkg dsh-desktop-linux
     upgrade_pkg antigravity-ide
     ensure_pkg monocode-git
     upgrade_pkg rf-omaview
