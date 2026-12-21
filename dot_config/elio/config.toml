@@ -33,13 +33,13 @@ entries = [
 
 [goto]
 entries = [
-  { title = "Downloads", path = "~/Downloads", key = "d" },
+  { title = "~/Downloads", path = "~/Downloads", key = "d" },
   { title = ".config", path = "~/.config", key = "c" },
-  { title = "Repos", path = "/z-home-repos/repos", key = "r" },
-  { title = "Temp (/zt)", path = "/zt", key = "t" },
+  { title = "repos", path = "/z-home-repos/repos", key = "r" },
+  { title = "/zt", path = "/zt", key = "t" },
   { title = "/z", path = "/z", key = "z" },
-  { title = "Dotfiles", path = "/z/rf-dotfiles", key = "f" },
-  { title = "PJ-NIRI", path = "/z/PJ-NIRI-rf-omarchy-workstation", key = "p" },
+  { title = "chezmoi cd", path = "/z/rf-dotfiles", key = "f" },
+  { title = "workstation", path = "/z/PJ-NIRI-rf-omarchy-workstation", key = "p" },
 ]
 
 [layout.panes]
