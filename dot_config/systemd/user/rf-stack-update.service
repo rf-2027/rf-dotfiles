@@ -1,5 +1,5 @@
 [Unit]
-Description=Actualizar agy, cursor, antigravity y grok-bot
+Description=Actualizar el stack de agentes (mise, pacman, haku-subq-setup, npm)
 After=network-online.target
 # El perfil clavis-upstream excluye .local/bin/**: sin el binario, la unidad
 # no debe fallar con EXEC.
@@ -9,5 +9,10 @@ ConditionPathExists=%h/.local/bin/rf-stack-update
 Type=oneshot
 Nice=10
 TimeoutStartSec=60min
+# mise (agy/opencode/claude) vive en los shims. Los update-*.sh de
+# haku-subq-setup se resuelven por ruta absoluta (RF_SUBQ_SETUP_DIR,
+# /z-home-repos/.../master, /z/haku-subq-setup, /zt/subq-setup) y, sin TTY,
+# corren con sudo -n. /usr/bin cubre sudo, curl, npm y pacman. No se toca
+# ~/.config/haku-keys/.
 Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/bin:/bin
 ExecStart=%h/.local/bin/rf-stack-update

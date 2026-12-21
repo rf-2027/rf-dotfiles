@@ -2,40 +2,26 @@
 # Trae lo último del stack de agentes y lo notifica si algo cambió.
 #   agy            mise: antigravity-cli
 #   opencode       mise; lo instala si falta
+#   claude         mise: claude o claude-code (solo si ya está)
 #   cursor-bin, antigravity, grok-bot, zcode, monocode-git   pacman
+#   t3code-bin, hermes-agent-bin, dsh-desktop-linux          pacman (si ya están)
 #   rf-omaview                                          pacman ([omarchy-personal])
 #   antigravity-ide                     pacman si está en un repo, si no AUR
+#   pine, mira, takt, infinitary   haku-subq-setup/bin/update-*.sh
+#   dsh            npm -g @deepseek-ai/dsh (si ya está en ~/.npm-global)
+#   atomic         omitido: sin updater sin keys (make atomic)
 # Uso: rf-stack-update
-# El timer de usuario lo corre cada hora y actualiza zcode si está instalado. Sin cambios y sin fallos, no notifica.
+# El timer de usuario lo corre cada hora. No toca ~/.config/haku-keys/. Sin cambios y sin fallos, no notifica.
 set -euo pipefail
 
 if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
-  sed -n '2,9p' "$0"
+  sed -n '2,14p' "$0"
   exit 0
-fi
-
-: "${XDG_RUNTIME_DIR:=/run/user/$(id -u)}"
-export XDG_RUNTIME_DIR
-if [[ -z "${DBUS_SESSION_BUS_ADDRESS:-}" && -S "$XDG_RUNTIME_DIR/bus" ]]; then
-  export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
-fi
-
-lock="$XDG_RUNTIME_DIR/rf-stack-update.lock"
-mkdir -p "$XDG_RUNTIME_DIR"
-exec 9>"$lock"
-if ! flock -w 120 9; then
-  printf 'rf-stack-update: otra corrida sigue en curso\n' >&2
-  exit 1
-fi
-
-if [[ -t 0 && -t 1 ]]; then
-  sudo_cmd=(sudo)
-else
-  sudo_cmd=(sudo -n)
 fi
 
 updated=()
 failed=()
+sudo_cmd=(sudo -n)
 
 note_update() {
   updated+=("$1  $2 → $3")
@@ -105,6 +91,25 @@ ensure_mise() {
     return 0
   fi
   upgrade_mise "$tool" "$label"
+}
+
+# Claude Code en mise puede llamarse claude o claude-code. Solo si ya está.
+upgrade_claude() {
+  local tool=""
+  if ! command -v mise >/dev/null 2>&1; then
+    note_skip claude "no instalado"
+    return 0
+  fi
+  if [[ -n "$(mise current claude 2>/dev/null || true)" ]]; then
+    tool=claude
+  elif [[ -n "$(mise current claude-code 2>/dev/null || true)" ]]; then
+    tool=claude-code
+  fi
+  if [[ -z "$tool" ]]; then
+    note_skip claude "no instalado"
+    return 0
+  fi
+  upgrade_mise "$tool" claude
 }
 
 ensure_pkg() {
@@ -208,6 +213,202 @@ build_aur_renamed() {
   return "$rc"
 }
 
+subq_setup_dir() {
+  local d
+  if [[ -n "${RF_SUBQ_SETUP_DIR:-}" ]]; then
+    printf '%s\n' "$RF_SUBQ_SETUP_DIR"
+    return 0
+  fi
+  for d in \
+    /z-home-repos/repos/haku-subq-setup/master \
+    /z/haku-subq-setup \
+    /zt/subq-setup
+  do
+    if [[ -d "$d/bin" ]]; then
+      printf '%s\n' "$d"
+      return 0
+    fi
+  done
+}
+
+subq_script_path() {
+  local script=$1 dir candidate
+  if [[ -n "${RF_SUBQ_SETUP_DIR:-}" ]]; then
+    candidate="${RF_SUBQ_SETUP_DIR}/bin/${script}"
+    if [[ -x "$candidate" ]]; then
+      printf '%s\n' "$candidate"
+    fi
+    return 0
+  fi
+  dir="$(subq_setup_dir)"
+  if [[ -n "$dir" && -x "$dir/bin/$script" ]]; then
+    printf '%s\n' "$dir/bin/$script"
+    return 0
+  fi
+  command -v "$script" 2>/dev/null || true
+}
+
+# Los update-*.sh de haku-subq-setup llaman a sudo por dentro. Sin TTY (timer)
+# un sudo interactivo se queda esperando. Prefijamos sudo -n y cerramos stdin.
+run_subq_updater() {
+  local updater=$1 wrapdir rc=0
+  if [[ -t 0 && -t 1 ]]; then
+    "$updater"
+    return
+  fi
+  wrapdir="$(mktemp -d)"
+  cat >"$wrapdir/sudo" <<'WRAP'
+#!/usr/bin/env bash
+exec /usr/bin/sudo -n "$@"
+WRAP
+  chmod +x "$wrapdir/sudo"
+  PATH="$wrapdir:${PATH:-/usr/bin:/bin}" "$updater" </dev/null || rc=$?
+  rm -rf "$wrapdir"
+  return "$rc"
+}
+
+appimage_symlink_ver() {
+  local link=$1 name=$2 target base re
+  re="${name}-([0-9]+(\\.[0-9]+)*)"
+  if [[ -L "$link" || -e "$link" ]]; then
+    if [[ -L "$link" ]]; then
+      target="$(readlink "$link" 2>/dev/null || true)"
+    else
+      target="$link"
+    fi
+    base="$(basename "${target:-$link}")"
+    if [[ "$base" =~ $re ]]; then
+      printf '%s\n' "${BASH_REMATCH[1]}"
+      return 0
+    fi
+  fi
+  return 0
+}
+
+cli_ver() {
+  local cmd=$1
+  shift
+  local ver
+  command -v "$cmd" >/dev/null 2>&1 || return 0
+  ver="$("$cmd" "$@" 2>/dev/null || true)"
+  if [[ "$ver" =~ ([0-9]+(\.[0-9]+)+) ]]; then
+    printf '%s\n' "${BASH_REMATCH[1]}"
+  fi
+}
+
+pine_ver() {
+  local ver
+  ver="$(appimage_symlink_ver "${RF_PINE_APPIMAGE_LINK:-/z/appimages/pine/Pine.AppImage}" Pine)"
+  if [[ -n "$ver" ]]; then
+    printf '%s\n' "$ver"
+    return 0
+  fi
+  cli_ver pine version
+}
+
+mira_ver() {
+  local ver mira_bin
+  ver="$(appimage_symlink_ver "${RF_MIRA_APPIMAGE_LINK:-/z/appimages/mira/Mira.AppImage}" Mira)"
+  if [[ -n "$ver" ]]; then
+    printf '%s\n' "$ver"
+    return 0
+  fi
+  mira_bin="${RF_MIRA_BIN:-$HOME/.mirasim/bin/mirasim}"
+  if [[ -x "$mira_bin" ]]; then
+    ver="$("$mira_bin" --version 2>/dev/null || true)"
+    if [[ "$ver" =~ ([0-9]+(\.[0-9]+)+) ]]; then
+      printf '%s\n' "${BASH_REMATCH[1]}"
+    fi
+  fi
+}
+
+takt_ver() {
+  cli_ver takt --version
+}
+
+infinitary_ver() {
+  local v
+  v="$(pkg_ver infinitary-bin)"
+  if [[ -n "$v" ]]; then
+    printf '%s\n' "$v"
+    return 0
+  fi
+  pkg_ver infinitary
+}
+
+# version_fn es el nombre de una función (pine_ver, mira_ver, takt_ver, infinitary_ver).
+upgrade_subq_script() {
+  local label=$1 script=$2 version_fn=$3
+  local updater before after log out
+  updater="$(subq_script_path "$script")"
+  if [[ -z "$updater" || ! -x "$updater" ]]; then
+    note_skip "$label" "$script no encontrado"
+    return 0
+  fi
+  before="$("$version_fn" || true)"
+  log="$(mktemp)"
+  if ! run_subq_updater "$updater" >"$log" 2>&1; then
+    cat "$log"
+    rm -f "$log"
+    note_fail "$label" "$script salió distinto de 0"
+    return 0
+  fi
+  out="$(cat "$log")"
+  cat "$log"
+  rm -f "$log"
+  after="$("$version_fn" || true)"
+  if [[ -n "$after" && "$after" != "$before" ]]; then
+    note_update "$label" "${before:-ausente}" "$after"
+  elif [[ -z "$after" && -z "$before" ]] && grep -qiE 'actualiz|updated|upgraded|installed|cambi' <<< "$out"; then
+    note_update "$label" "ausente" "actualizado"
+  else
+    note_same "$label" "${after:-$before}"
+  fi
+}
+
+npm_global_prefix() {
+  printf '%s\n' "${NPM_GLOBAL_PREFIX:-$HOME/.npm-global}"
+}
+
+npm_global_ver() {
+  local pkg=$1 prefix=$2 json
+  json="${prefix}/lib/node_modules/${pkg}/package.json"
+  [[ -f "$json" ]] || return 0
+  sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$json" | head -n 1
+}
+
+upgrade_npm_global() {
+  local pkg=$1 label=$2 prefix before after
+  prefix="$(npm_global_prefix)"
+  before="$(npm_global_ver "$pkg" "$prefix")"
+  if [[ -z "$before" ]]; then
+    note_skip "$label" "no instalado"
+    return 0
+  fi
+  if ! command -v npm >/dev/null 2>&1; then
+    note_fail "$label" "npm no está en PATH"
+    return 0
+  fi
+  if ! npm install -g --prefix "$prefix" "${pkg}@latest"; then
+    note_fail "$label" "npm install -g salió distinto de 0"
+    return 0
+  fi
+  after="$(npm_global_ver "$pkg" "$prefix")"
+  if [[ -n "$after" && "$after" != "$before" ]]; then
+    note_update "$label" "$before" "$after"
+  else
+    note_same "$label" "${after:-$before}"
+  fi
+}
+
+# atomic no publica un updater usable sin keys. Este script corre en timer:
+# no se toca ~/.config/haku-keys/ ni se inventan flags.
+skip_atomic() {
+  if command -v atomic >/dev/null 2>&1; then
+    note_skip atomic "sin updater sin keys; usar make atomic"
+  fi
+}
+
 upgrade_pkg() {
   local pkg=$1 before remote
   before="$(pkg_ver "$pkg")"
@@ -272,24 +473,63 @@ upgrade_pkg() {
   fi
 }
 
-upgrade_mise antigravity-cli agy
-ensure_mise opencode opencode
+rf_stack_update_main() {
+  : "${XDG_RUNTIME_DIR:=/run/user/$(id -u)}"
+  export XDG_RUNTIME_DIR
+  if [[ -z "${DBUS_SESSION_BUS_ADDRESS:-}" && -S "$XDG_RUNTIME_DIR/bus" ]]; then
+    export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+  fi
 
-if refresh_pacman; then
-  upgrade_pkg cursor-bin
-  upgrade_pkg antigravity
-  upgrade_pkg grok-bot
-  upgrade_pkg zcode
-  upgrade_pkg antigravity-ide
-  ensure_pkg monocode-git
-  upgrade_pkg rf-omaview
-fi
+  local lock="$XDG_RUNTIME_DIR/rf-stack-update.lock"
+  mkdir -p "$XDG_RUNTIME_DIR"
+  exec 9>"$lock"
+  if ! flock -w 120 9; then
+    printf 'rf-stack-update: otra corrida sigue en curso\n' >&2
+    exit 1
+  fi
 
-if ((${#updated[@]})); then
-  notify normal "Stack actualizado" "$(printf '%s\n' "${updated[@]}")"
+  if [[ -t 0 && -t 1 ]]; then
+    sudo_cmd=(sudo)
+  else
+    sudo_cmd=(sudo -n)
+  fi
+
+  updated=()
+  failed=()
+
+  upgrade_mise antigravity-cli agy
+  ensure_mise opencode opencode
+  upgrade_claude
+  upgrade_subq_script pine update-pine.sh pine_ver
+  upgrade_subq_script mira update-mira.sh mira_ver
+  upgrade_subq_script takt update-takt.sh takt_ver
+  upgrade_subq_script infinitary update-infinitary.sh infinitary_ver
+  upgrade_npm_global "@deepseek-ai/dsh" dsh
+  skip_atomic
+
+  if refresh_pacman; then
+    upgrade_pkg cursor-bin
+    upgrade_pkg antigravity
+    upgrade_pkg grok-bot
+    upgrade_pkg zcode
+    upgrade_pkg t3code-bin
+    upgrade_pkg hermes-agent-bin
+    upgrade_pkg dsh-desktop-linux
+    upgrade_pkg antigravity-ide
+    ensure_pkg monocode-git
+    upgrade_pkg rf-omaview
+  fi
+
+  if ((${#updated[@]})); then
+    notify normal "Stack actualizado" "$(printf '%s\n' "${updated[@]}")"
+  fi
+  if ((${#failed[@]})); then
+    notify critical "Stack: falló una actualización" "$(printf '%s\n' "${failed[@]}")"
+    exit 1
+  fi
+  exit 0
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  rf_stack_update_main "$@"
 fi
-if ((${#failed[@]})); then
-  notify critical "Stack: falló una actualización" "$(printf '%s\n' "${failed[@]}")"
-  exit 1
-fi
-exit 0
