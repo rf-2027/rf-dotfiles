@@ -27,7 +27,7 @@ check "rf-stack-update sin rutas /home/<user>" \
 check "cabecera documenta pine, mira, takt e infinitary" \
   grep -Fq 'pine, mira, takt, infinitary   haku-subq-setup/bin/update-*.sh' "$STACK"
 check "--help cubre atomic y haku-keys" \
-  grep -Fq "sed -n '2,14p'" "$STACK"
+  grep -Fq "sed -n '2,15p'" "$STACK"
 check "no toca haku-keys" grep -Fq 'No toca ~/.config/haku-keys/' "$STACK"
 check "upgrade_subq_script pine fuera de pacman" \
   awk '
@@ -44,7 +44,15 @@ check "t3code-bin dentro del bloque pacman" \
     END { exit found ? 0 : 1 }
   ' "$STACK"
 check "hermes-agent-bin dentro del bloque pacman" grep -Fq 'upgrade_pkg hermes-agent-bin' "$STACK"
-check "dsh-desktop-linux dentro del bloque pacman" grep -Fq 'upgrade_pkg dsh-desktop-linux' "$STACK"
+check "dsh-desktop-linux no usa upgrade_pkg" \
+  [ -z "$(grep -F 'upgrade_pkg dsh-desktop-linux' "$STACK" || true)" ]
+check "upgrade_dsh_desktop fuera del bloque pacman" \
+  awk '
+    /upgrade_dsh_desktop/ { found = 1 }
+    /if refresh_pacman; then/ { in_pacman = 1 }
+    in_pacman && /upgrade_dsh_desktop/ { found = 0 }
+    END { exit found ? 0 : 1 }
+  ' "$STACK"
 check "upgrade_npm_global dsh" grep -Fq 'upgrade_npm_global "@deepseek-ai/dsh" dsh' "$STACK"
 check "dsh declara --allow-scripts de npm 12+" \
   grep -Fq -- '--allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs' "$STACK"
@@ -394,6 +402,134 @@ skip_atomic >"$TMPDIR_TEST/out-atomic" 2>&1
 check "atomic: note_skip sin keys" \
   grep -q 'sin updater sin keys; usar make atomic' "$TMPDIR_TEST/out-atomic"
 check "atomic: no corre update" [ "${#updated[@]}" -eq 0 ]
+
+# --- upgrade_dsh_desktop (GitHub Releases, no repos ni AUR) ------------------
+DSH_REL="$TMPDIR_TEST/dsh-release"
+mkdir -p "$DSH_REL"
+export RF_DSH_DESKTOP_ARCH=x86_64
+export PACMAN_U_LOG="$TMPDIR_TEST/pacman-u.log"
+: > "$PACMAN_U_LOG"
+# shellcheck disable=SC2034
+sudo_cmd=()
+
+cat >"$MOCK_BIN/vercmp" <<'STUB'
+#!/usr/bin/env bash
+a=${1:-}
+b=${2:-}
+if [[ "$a" == "$b" ]]; then
+  printf '0\n'
+  exit 0
+fi
+newer="$(printf '%s\n%s\n' "$a" "$b" | sort -V | tail -n1)"
+if [[ "$newer" == "$a" ]]; then
+  printf '1\n'
+else
+  printf -- '-1\n'
+fi
+STUB
+chmod +x "$MOCK_BIN/vercmp"
+
+cat >"$MOCK_BIN/pacman" <<'STUB'
+#!/usr/bin/env bash
+if [[ "${1:-}" == -Q ]]; then
+  pkg="${2:-}"
+  file="${PACMAN_VER_DIR:-/nonexistent}/$pkg"
+  if [[ -f "$file" ]]; then
+    printf '%s %s\n' "$pkg" "$(cat "$file")"
+    exit 0
+  fi
+  exit 1
+fi
+if [[ "${1:-}" == -U ]]; then
+  printf '%s\n' "$*" >> "${PACMAN_U_LOG:-/dev/null}"
+  pkgfile=""
+  for arg in "$@"; do
+    case "$arg" in
+      *.pkg.tar.zst) pkgfile="$arg" ;;
+    esac
+  done
+  base="$(basename "${pkgfile:-}")"
+  ver="${base#dsh-desktop-linux-}"
+  ver="${ver%-x86_64.pkg.tar.zst}"
+  mkdir -p "${PACMAN_VER_DIR:-/nonexistent}"
+  printf '%s\n' "$ver" > "${PACMAN_VER_DIR}/dsh-desktop-linux"
+  exit 0
+fi
+echo "pacman mock: $*" >&2
+exit 99
+STUB
+chmod +x "$MOCK_BIN/pacman"
+
+write_dsh_release() {
+  local ver=$1 sums_mode=${2:-ok}
+  local pkg="dsh-desktop-linux-${ver}-x86_64.pkg.tar.zst"
+  printf 'pkg-%s\n' "$ver" > "$DSH_REL/$pkg"
+  local hash
+  hash="$(sha256sum "$DSH_REL/$pkg" | awk '{print $1}')"
+  if [[ "$sums_mode" == bad ]]; then
+    hash="$(printf '0%.0s' {1..64})"
+  fi
+  printf '%s  %s\n' "$hash" "$pkg" > "$DSH_REL/SHA256SUMS"
+  jq -n --arg pkg "$pkg" --arg pkgurl "file://$DSH_REL/$pkg" \
+    --arg sumsurl "file://$DSH_REL/SHA256SUMS" \
+    '{
+      tag_name: "vtest",
+      assets: [
+        {name: $pkg, browser_download_url: $pkgurl},
+        {name: "SHA256SUMS", browser_download_url: $sumsurl}
+      ]
+    }' > "$DSH_REL/release.json"
+  export RF_DSH_DESKTOP_RELEASE_JSON="$DSH_REL/release.json"
+}
+
+run_dsh_to() {
+  local dest=$1
+  updated=()
+  failed=()
+  : > "$PACMAN_U_LOG"
+  upgrade_dsh_desktop >"$dest" 2>&1
+}
+
+rm -f "$PACMAN_VER_DIR/dsh-desktop-linux"
+run_dsh_to "$TMPDIR_TEST/out-dsh-skip"
+check "dsh-desktop skip: no instalado" \
+  grep -qE 'dsh-desktop-linux[[:space:]]+no instalado' "$TMPDIR_TEST/out-dsh-skip"
+check "dsh-desktop skip: sin updated" [ "${#updated[@]}" -eq 0 ]
+check "dsh-desktop skip: sin failed" [ "${#failed[@]}" -eq 0 ]
+check "dsh-desktop skip: sin pacman -U" [ ! -s "$PACMAN_U_LOG" ]
+
+write_dsh_release "0.3.0rc3-1"
+printf '0.3.0rc3-1\n' > "$PACMAN_VER_DIR/dsh-desktop-linux"
+run_dsh_to "$TMPDIR_TEST/out-dsh-same"
+check "dsh-desktop same: 0.3.0rc3-1" \
+  grep -qE 'dsh-desktop-linux[[:space:]]+0\.3\.0rc3-1$' "$TMPDIR_TEST/out-dsh-same"
+check "dsh-desktop same: sin updated" [ "${#updated[@]}" -eq 0 ]
+check "dsh-desktop same: sin failed" [ "${#failed[@]}" -eq 0 ]
+check "dsh-desktop same: sin pacman -U" [ ! -s "$PACMAN_U_LOG" ]
+
+write_dsh_release "0.3.0rc4-1"
+printf '0.3.0rc3-1\n' > "$PACMAN_VER_DIR/dsh-desktop-linux"
+run_dsh_to "$TMPDIR_TEST/out-dsh-up"
+check "dsh-desktop update: 0.3.0rc3-1 → 0.3.0rc4-1" \
+  grep -qE 'dsh-desktop-linux[[:space:]]+0\.3\.0rc3-1 → 0\.3\.0rc4-1' "$TMPDIR_TEST/out-dsh-up"
+check "dsh-desktop update: anota updated" [ "${#updated[@]}" -eq 1 ]
+check "dsh-desktop update: sin failed" [ "${#failed[@]}" -eq 0 ]
+check "dsh-desktop update: pacman -U" \
+  grep -q -- '-U --noconfirm' "$PACMAN_U_LOG"
+check "dsh-desktop update: instala 0.3.0rc4-1" \
+  [ "$(cat "$PACMAN_VER_DIR/dsh-desktop-linux")" = "0.3.0rc4-1" ]
+
+write_dsh_release "0.3.0rc4-1" bad
+printf '0.3.0rc3-1\n' > "$PACMAN_VER_DIR/dsh-desktop-linux"
+run_dsh_to "$TMPDIR_TEST/out-dsh-fail"
+check "dsh-desktop fail: SHA256SUMS inválido" \
+  grep -qE 'dsh-desktop-linux[[:space:]]+FALLÓ:' "$TMPDIR_TEST/out-dsh-fail"
+check "dsh-desktop fail: failed=dsh-desktop-linux" \
+  [ "${failed[*]:-}" = dsh-desktop-linux ]
+check "dsh-desktop fail: sin updated" [ "${#updated[@]}" -eq 0 ]
+check "dsh-desktop fail: no ejecuta pacman -U" [ ! -s "$PACMAN_U_LOG" ]
+check "dsh-desktop fail: versión instalada intacta" \
+  [ "$(cat "$PACMAN_VER_DIR/dsh-desktop-linux")" = "0.3.0rc3-1" ]
 
 printf '\n%d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [[ "$FAIL_COUNT" -eq 0 ]]

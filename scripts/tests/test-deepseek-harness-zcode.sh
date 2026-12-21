@@ -54,6 +54,10 @@ check "upgrade_pkg zcode dentro del bloque pacman" \
     in_block && /^fi$/ { exit }
     END { exit found ? 0 : 1 }
   ' "$STACK"
+check "dsh-desktop-linux no usa upgrade_pkg" \
+  [ -z "$(grep -F 'upgrade_pkg dsh-desktop-linux' "$STACK" || true)" ]
+check "upgrade_dsh_desktop está en rf-stack-update" \
+  grep -Fq 'upgrade_dsh_desktop' "$STACK"
 
 check "AGENTS.md documenta el lanzador DeepSeek Harness" \
   grep -Fq 'deepseek-harness.desktop' "$AGENTS_DOC"
