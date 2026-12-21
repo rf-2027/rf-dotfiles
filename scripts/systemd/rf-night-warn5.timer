@@ -1,0 +1,10 @@
+[Unit]
+Description=Aviso de apagado nocturno a las 23:40
+
+[Timer]
+OnCalendar=*-*-* 23:40:00
+Persistent=false
+Unit=rf-night-warn5.service
+
+[Install]
+WantedBy=timers.target

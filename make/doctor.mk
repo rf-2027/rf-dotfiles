@@ -61,6 +61,12 @@ endif
 				printf "$(RED)  ✗ display manager:$(NC) greetd NO enmascarado ($$DM_GREETD)\n"; \
 				ERRORS=1; \
 			fi; \
+			NIGHT_TIMER=$$(systemctl is-enabled rf-night-shutdown.timer 2>/dev/null || true); \
+			if [ "$$NIGHT_TIMER" = "enabled" ]; then \
+				printf "$(GREEN)  ✓ apagado nocturno:$(NC) timer 23:45 habilitado\n"; \
+			else \
+				printf "$(YELLOW)  ⚠ apagado nocturno:$(NC) rf-night-shutdown.timer no habilitado ($$NIGHT_TIMER)\n"; \
+			fi; \
 		fi; \
 		if [ "$$ERRORS" -ne 0 ]; then \
 			exit 1; \

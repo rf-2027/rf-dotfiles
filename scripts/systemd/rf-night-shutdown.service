@@ -1,0 +1,10 @@
+[Unit]
+Description=Apagar la PC si está en la ventana nocturna 23:45–05:00
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/rf-night-shutdown enforce
+
+[Install]
+WantedBy=multi-user.target

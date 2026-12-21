@@ -1,0 +1,6 @@
+[Unit]
+Description=Aviso persistente 15 minutos antes del apagado nocturno
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/rf-night-shutdown warn-15
