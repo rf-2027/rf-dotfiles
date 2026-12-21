@@ -9,7 +9,7 @@ tab_width = 2
 
 [open]
 rules = [
-  { type = ["text", "code", "config"], command = "$EDITOR", terminal = true },
+  { type = ["text", "code", "config"], command = "nvim", terminal = true },
 ]
 
 [places]
