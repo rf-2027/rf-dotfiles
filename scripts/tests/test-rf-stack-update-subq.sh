@@ -1,0 +1,342 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC1090,SC1091,SC2016
+# ==============================================================================
+# test-rf-stack-update-subq.sh — helpers de haku-subq-setup y npm en
+# rf-stack-update (stubs en mktemp; no toca $HOME, /z ni keys).
+# ==============================================================================
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+STACK="$REPO_ROOT/dot_local/bin/executable_rf-stack-update"
+SERVICE="$REPO_ROOT/dot_config/systemd/user/rf-stack-update.service"
+AGENTS_DOC="$REPO_ROOT/AGENTS.md"
+
+PASS_COUNT=0
+FAIL_COUNT=0
+pass() { PASS_COUNT=$((PASS_COUNT + 1)); printf '  [PASS] %s\n' "$1"; }
+fail() { FAIL_COUNT=$((FAIL_COUNT + 1)); printf '  [FAIL] %s\n' "$1" >&2; }
+check() { local d="$1"; shift; if "$@"; then pass "$d"; else fail "$d"; fi; }
+
+check "rf-stack-update existe y es ejecutable" [ -x "$STACK" ]
+check "rf-stack-update pasa bash -n" bash -n "$STACK"
+if command -v shellcheck >/dev/null 2>&1; then
+  check "rf-stack-update pasa shellcheck" shellcheck "$STACK"
+fi
+check "rf-stack-update sin rutas /home/<user>" \
+  [ -z "$(grep -F '/home/' "$STACK" 2>/dev/null || true)" ]
+check "cabecera documenta pine, mira, takt e infinitary" \
+  grep -Fq 'pine, mira, takt, infinitary   haku-subq-setup/bin/update-*.sh' "$STACK"
+check "--help cubre atomic y haku-keys" \
+  grep -Fq "sed -n '2,14p'" "$STACK"
+check "no toca haku-keys" grep -Fq 'No toca ~/.config/haku-keys/' "$STACK"
+check "upgrade_subq_script pine fuera de pacman" \
+  awk '
+    /upgrade_subq_script pine / { found = 1 }
+    /if refresh_pacman; then/ { in_pacman = 1 }
+    in_pacman && /upgrade_subq_script/ { found = 0 }
+    END { exit found ? 0 : 1 }
+  ' "$STACK"
+check "t3code-bin dentro del bloque pacman" \
+  awk '
+    /if refresh_pacman; then/ { in_block = 1 }
+    in_block && /upgrade_pkg t3code-bin/ { found = 1 }
+    in_block && /^  fi$/ { exit }
+    END { exit found ? 0 : 1 }
+  ' "$STACK"
+check "hermes-agent-bin dentro del bloque pacman" grep -Fq 'upgrade_pkg hermes-agent-bin' "$STACK"
+check "dsh-desktop-linux dentro del bloque pacman" grep -Fq 'upgrade_pkg dsh-desktop-linux' "$STACK"
+check "upgrade_npm_global dsh" grep -Fq 'upgrade_npm_global "@deepseek-ai/dsh" dsh' "$STACK"
+check "atomic se omite sin keys" grep -Fq 'sin updater sin keys; usar make atomic' "$STACK"
+check "servicio conserva /usr/bin en PATH" \
+  grep -Eq '^Environment=PATH=.*:/usr/bin:/bin$' "$SERVICE"
+check "AGENTS.md documenta el stack haku-subq-setup" \
+  grep -Fq '`pine`, `mira`, `takt`, `infinitary`' "$AGENTS_DOC"
+
+source "$STACK"
+
+TMPDIR_TEST="$(mktemp -d)"
+trap 'rm -rf "$TMPDIR_TEST"' EXIT
+
+SETUP="$TMPDIR_TEST/haku-subq-setup"
+mkdir -p "$SETUP/bin"
+export RF_SUBQ_SETUP_DIR="$SETUP"
+
+PINE_DIR="$TMPDIR_TEST/appimages/pine"
+MIRA_DIR="$TMPDIR_TEST/appimages/mira"
+mkdir -p "$PINE_DIR" "$MIRA_DIR"
+export RF_PINE_APPIMAGE_LINK="$PINE_DIR/Pine.AppImage"
+export RF_MIRA_APPIMAGE_LINK="$MIRA_DIR/Mira.AppImage"
+
+MOCK_BIN="$TMPDIR_TEST/bin"
+mkdir -p "$MOCK_BIN"
+export PATH="$MOCK_BIN:$PATH"
+
+point_appimage() {
+  local dir=$1 name=$2 ver=$3
+  ln -sfn "${name}-${ver}-x86_64.AppImage" "$dir/${name}.AppImage"
+}
+
+write_updater() {
+  local script=$1
+  cat >"$SETUP/bin/$script"
+  chmod +x "$SETUP/bin/$script"
+}
+
+rm_updater() {
+  rm -f "$SETUP/bin/$1"
+}
+
+run_subq_to() {
+  local dest=$1
+  shift
+  updated=()
+  failed=()
+  upgrade_subq_script "$@" >"$dest" 2>&1
+}
+
+# --- pine / mira (AppImage) --------------------------------------------------
+for spec in "pine:update-pine.sh:pine_ver:Pine:$PINE_DIR" "mira:update-mira.sh:mira_ver:Mira:$MIRA_DIR"; do
+  IFS=: read -r label script vfn app dir <<< "$spec"
+  rm_updater "$script"
+  point_appimage "$dir" "$app" "0.96.0"
+  run_subq_to "$TMPDIR_TEST/out-skip-$label" "$label" "$script" "$vfn"
+  check "$label skip: script ausente" grep -q "$script no encontrado" "$TMPDIR_TEST/out-skip-$label"
+  check "$label skip: sin failed" [ "${#failed[@]}" -eq 0 ]
+  check "$label skip: sin updated" [ "${#updated[@]}" -eq 0 ]
+
+  if [[ "$label" == pine ]]; then
+    write_updater "$script" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+ln -sfn "Pine-0.98.0-x86_64.AppImage" "$RF_PINE_APPIMAGE_LINK"
+STUB
+  else
+    write_updater "$script" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+ln -sfn "Mira-0.98.0-x86_64.AppImage" "$RF_MIRA_APPIMAGE_LINK"
+STUB
+  fi
+  point_appimage "$dir" "$app" "0.96.0"
+  run_subq_to "$TMPDIR_TEST/out-up-$label" "$label" "$script" "$vfn"
+  check "$label update: enlace 0.98.0" \
+    [ "$(readlink "$dir/${app}.AppImage")" = "${app}-0.98.0-x86_64.AppImage" ]
+  check "$label update: note_update 0.96.0 → 0.98.0" \
+    grep -qE "${label}[[:space:]]+0\\.96\\.0 → 0\\.98\\.0" "$TMPDIR_TEST/out-up-$label"
+  check "$label update: anota updated" [ "${#updated[@]}" -eq 1 ]
+  check "$label update: sin failed" [ "${#failed[@]}" -eq 0 ]
+
+  write_updater "$script" <<'STUB'
+#!/usr/bin/env bash
+exit 0
+STUB
+  point_appimage "$dir" "$app" "0.98.0"
+  run_subq_to "$TMPDIR_TEST/out-same-$label" "$label" "$script" "$vfn"
+  check "$label same: note_same 0.98.0" \
+    grep -qE "${label}[[:space:]]+0\\.98\\.0$" "$TMPDIR_TEST/out-same-$label"
+  check "$label same: sin updated" [ "${#updated[@]}" -eq 0 ]
+
+  write_updater "$script" <<'STUB'
+#!/usr/bin/env bash
+exit 2
+STUB
+  point_appimage "$dir" "$app" "0.98.0"
+  run_subq_to "$TMPDIR_TEST/out-fail-$label" "$label" "$script" "$vfn"
+  check "$label fail: note_fail" \
+    grep -qE "${label}[[:space:]]+FALLÓ: ${script} salió distinto de 0" "$TMPDIR_TEST/out-fail-$label"
+  check "$label fail: failed=$label" [ "${failed[*]:-}" = "$label" ]
+  check "$label fail: enlace intacto" \
+    [ "$(readlink "$dir/${app}.AppImage")" = "${app}-0.98.0-x86_64.AppImage" ]
+done
+
+# --- takt (takt --version) ---------------------------------------------------
+printf '%s\n' '#!/usr/bin/env bash
+echo "takt ${TAKT_VER:-}"
+' >"$MOCK_BIN/takt"
+chmod +x "$MOCK_BIN/takt"
+
+rm_updater update-takt.sh
+export TAKT_VER=1.2.0
+run_subq_to "$TMPDIR_TEST/out-skip-takt" takt update-takt.sh takt_ver
+check "takt skip: script ausente" grep -q 'update-takt.sh no encontrado' "$TMPDIR_TEST/out-skip-takt"
+
+write_updater update-takt.sh <<'STUB'
+#!/usr/bin/env bash
+printf 'TAKT_VER=1.4.0\n' > "$TAKT_VER_FILE"
+STUB
+export TAKT_VER_FILE="$TMPDIR_TEST/takt.ver"
+printf 'TAKT_VER=1.2.0\n' > "$TAKT_VER_FILE"
+# takt lee TAKT_VER del entorno; el updater escribe un archivo que el stub recarga.
+cat >"$MOCK_BIN/takt" <<'STUB'
+#!/usr/bin/env bash
+# shellcheck disable=SC1090
+if [[ -n "${TAKT_VER_FILE:-}" && -f "$TAKT_VER_FILE" ]]; then
+  # shellcheck disable=SC1090
+  source "$TAKT_VER_FILE"
+fi
+echo "takt ${TAKT_VER:-0}"
+STUB
+chmod +x "$MOCK_BIN/takt"
+printf 'TAKT_VER=1.2.0\n' > "$TAKT_VER_FILE"
+run_subq_to "$TMPDIR_TEST/out-up-takt" takt update-takt.sh takt_ver
+check "takt update: 1.2.0 → 1.4.0" \
+  grep -qE 'takt[[:space:]]+1\.2\.0 → 1\.4\.0' "$TMPDIR_TEST/out-up-takt"
+
+write_updater update-takt.sh <<'STUB'
+#!/usr/bin/env bash
+exit 0
+STUB
+printf 'TAKT_VER=1.4.0\n' > "$TAKT_VER_FILE"
+run_subq_to "$TMPDIR_TEST/out-same-takt" takt update-takt.sh takt_ver
+check "takt same: 1.4.0" grep -qE 'takt[[:space:]]+1\.4\.0$' "$TMPDIR_TEST/out-same-takt"
+
+write_updater update-takt.sh <<'STUB'
+#!/usr/bin/env bash
+exit 3
+STUB
+run_subq_to "$TMPDIR_TEST/out-fail-takt" takt update-takt.sh takt_ver
+check "takt fail: note_fail" grep -q 'FALLÓ: update-takt.sh salió distinto de 0' "$TMPDIR_TEST/out-fail-takt"
+
+# takt sin versión: el script informa "actualizado"
+rm -f "$MOCK_BIN/takt"
+write_updater update-takt.sh <<'STUB'
+#!/usr/bin/env bash
+echo "takt actualizado"
+STUB
+run_subq_to "$TMPDIR_TEST/out-takt-empty" takt update-takt.sh takt_ver
+check "takt sin versión: note_update actualizado" \
+  grep -qE 'takt[[:space:]]+ausente → actualizado' "$TMPDIR_TEST/out-takt-empty"
+
+# --- infinitary (pacman -Q) --------------------------------------------------
+cat >"$MOCK_BIN/pacman" <<'STUB'
+#!/usr/bin/env bash
+if [[ "${1:-}" == -Q ]]; then
+  pkg="${2:-}"
+  file="${PACMAN_VER_DIR:-/nonexistent}/$pkg"
+  if [[ -f "$file" ]]; then
+    printf '%s %s\n' "$pkg" "$(cat "$file")"
+    exit 0
+  fi
+  exit 1
+fi
+echo "pacman mock: $*" >&2
+exit 99
+STUB
+chmod +x "$MOCK_BIN/pacman"
+export PACMAN_VER_DIR="$TMPDIR_TEST/pacman-q"
+mkdir -p "$PACMAN_VER_DIR"
+
+rm_updater update-infinitary.sh
+printf '0.1.0-1\n' > "$PACMAN_VER_DIR/infinitary-bin"
+run_subq_to "$TMPDIR_TEST/out-skip-inf" infinitary update-infinitary.sh infinitary_ver
+check "infinitary skip: script ausente" grep -q 'update-infinitary.sh no encontrado' "$TMPDIR_TEST/out-skip-inf"
+
+write_updater update-infinitary.sh <<'STUB'
+#!/usr/bin/env bash
+printf '0.2.0-1\n' > "$PACMAN_VER_DIR/infinitary-bin"
+STUB
+printf '0.1.0-1\n' > "$PACMAN_VER_DIR/infinitary-bin"
+run_subq_to "$TMPDIR_TEST/out-up-inf" infinitary update-infinitary.sh infinitary_ver
+check "infinitary update: 0.1.0-1 → 0.2.0-1" \
+  grep -qE 'infinitary[[:space:]]+0\.1\.0-1 → 0\.2\.0-1' "$TMPDIR_TEST/out-up-inf"
+
+write_updater update-infinitary.sh <<'STUB'
+#!/usr/bin/env bash
+exit 0
+STUB
+run_subq_to "$TMPDIR_TEST/out-same-inf" infinitary update-infinitary.sh infinitary_ver
+check "infinitary same: 0.2.0-1" \
+  grep -qE 'infinitary[[:space:]]+0\.2\.0-1$' "$TMPDIR_TEST/out-same-inf"
+
+write_updater update-infinitary.sh <<'STUB'
+#!/usr/bin/env bash
+exit 4
+STUB
+run_subq_to "$TMPDIR_TEST/out-fail-inf" infinitary update-infinitary.sh infinitary_ver
+check "infinitary fail: note_fail" \
+  grep -q 'FALLÓ: update-infinitary.sh salió distinto de 0' "$TMPDIR_TEST/out-fail-inf"
+
+# --- upgrade_npm_global ------------------------------------------------------
+NPM_PREFIX="$TMPDIR_TEST/npm-global"
+export NPM_GLOBAL_PREFIX="$NPM_PREFIX"
+PKG_JSON="$NPM_PREFIX/lib/node_modules/@deepseek-ai/dsh/package.json"
+
+write_pkg() {
+  mkdir -p "$(dirname "$PKG_JSON")"
+  printf '{ "name": "@deepseek-ai/dsh", "version": "%s" }\n' "$1" > "$PKG_JSON"
+}
+
+run_npm_to() {
+  local dest=$1
+  updated=()
+  failed=()
+  upgrade_npm_global "@deepseek-ai/dsh" dsh >"$dest" 2>&1
+}
+
+rm -rf "$NPM_PREFIX"
+run_npm_to "$TMPDIR_TEST/out-npm-skip"
+check "dsh skip: no instalado" grep -qE 'dsh[[:space:]]+no instalado' "$TMPDIR_TEST/out-npm-skip"
+check "dsh skip: sin updated" [ "${#updated[@]}" -eq 0 ]
+
+cat >"$MOCK_BIN/npm" <<'STUB'
+#!/usr/bin/env bash
+if [[ "${1:-}" == install && "${2:-}" == -g ]]; then
+  prefix=""
+  pkg=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --prefix) prefix="$2"; shift 2 ;;
+      @deepseek-ai/dsh@latest)
+        mkdir -p "$prefix/lib/node_modules/@deepseek-ai/dsh"
+        printf '{ "name": "@deepseek-ai/dsh", "version": "2.0.0" }\n' \
+          > "$prefix/lib/node_modules/@deepseek-ai/dsh/package.json"
+        exit 0
+        ;;
+      *) shift ;;
+    esac
+  done
+  exit 1
+fi
+exit 1
+STUB
+chmod +x "$MOCK_BIN/npm"
+write_pkg "1.0.0"
+run_npm_to "$TMPDIR_TEST/out-npm-up"
+check "dsh update: 1.0.0 → 2.0.0" \
+  grep -qE 'dsh[[:space:]]+1\.0\.0 → 2\.0\.0' "$TMPDIR_TEST/out-npm-up"
+check "dsh update: anota updated" [ "${#updated[@]}" -eq 1 ]
+
+cat >"$MOCK_BIN/npm" <<'STUB'
+#!/usr/bin/env bash
+exit 0
+STUB
+chmod +x "$MOCK_BIN/npm"
+write_pkg "2.0.0"
+run_npm_to "$TMPDIR_TEST/out-npm-same"
+check "dsh same: 2.0.0" grep -qE 'dsh[[:space:]]+2\.0\.0$' "$TMPDIR_TEST/out-npm-same"
+check "dsh same: sin updated" [ "${#updated[@]}" -eq 0 ]
+
+cat >"$MOCK_BIN/npm" <<'STUB'
+#!/usr/bin/env bash
+exit 5
+STUB
+chmod +x "$MOCK_BIN/npm"
+write_pkg "2.0.0"
+run_npm_to "$TMPDIR_TEST/out-npm-fail"
+check "dsh fail: note_fail" grep -q 'FALLÓ: npm install -g salió distinto de 0' "$TMPDIR_TEST/out-npm-fail"
+check "dsh fail: failed=dsh" [ "${failed[*]:-}" = dsh ]
+
+# --- atomic skip si está en PATH ---------------------------------------------
+printf '%s\n' '#!/usr/bin/env bash
+exit 0
+' >"$MOCK_BIN/atomic"
+chmod +x "$MOCK_BIN/atomic"
+updated=()
+failed=()
+skip_atomic >"$TMPDIR_TEST/out-atomic" 2>&1
+check "atomic: note_skip sin keys" \
+  grep -q 'sin updater sin keys; usar make atomic' "$TMPDIR_TEST/out-atomic"
+check "atomic: no corre update" [ "${#updated[@]}" -eq 0 ]
+
+printf '\n%d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
+[[ "$FAIL_COUNT" -eq 0 ]]
