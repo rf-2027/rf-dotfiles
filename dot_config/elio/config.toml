@@ -33,21 +33,13 @@ entries = [
 
 [goto]
 entries = [
-  "top",
-  "home",
-  "config",
-  { title = "Repo root", command = "git rev-parse --show-toplevel", key = "r" },
-  { title = "HR-CLAVIS", path = "/z-home-repos/HR-CLAVIS", key = "H" },
-  { title = "Home Repos", path = "/z-home-repos", key = "p" },
-  { title = "Repos", path = "/z/repos", key = "R" },
-  { title = "Dotfiles", path = "/z/rf-dotfiles", key = "d" },
-  { title = "Vaults", path = "/z/vaults", key = "v" },
+  { title = "Downloads", path = "~/Downloads", key = "d" },
+  { title = ".config", path = "~/.config", key = "c" },
+  { title = "Repos", path = "/z-home-repos/repos", key = "r" },
+  { title = "Temp (/zt)", path = "/zt", key = "t" },
   { title = "/z", path = "/z", key = "z" },
-  { title = "Tries", path = "/z-drive/tries", key = "w" },
-  { title = "z-drive", path = "/z-drive", key = "Z" },
-  { title = "Temp (/zt)", path = "/zt", key = "x" },
-  { builtin = "downloads", key = "D" },
-  "trash",
+  { title = "Dotfiles", path = "/z/rf-dotfiles", key = "f" },
+  { title = "PJ-NIRI", path = "/z/PJ-NIRI-rf-omarchy-workstation", key = "p" },
 ]
 
 [layout.panes]
