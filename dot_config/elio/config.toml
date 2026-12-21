@@ -40,6 +40,7 @@ entries = [
   { title = "/z", path = "/z", key = "z" },
   { title = "chezmoi cd", path = "/z/rf-dotfiles", key = "f" },
   { title = "workstation", path = "/z/PJ-NIRI-rf-omarchy-workstation", key = "p" },
+  { title = "eng-lead", path = "/z-home-repos/repos/HR-ENGLEAD/main", key = "e" },
 ]
 
 [layout.panes]
