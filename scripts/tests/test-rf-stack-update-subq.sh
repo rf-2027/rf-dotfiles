@@ -46,6 +46,8 @@ check "t3code-bin dentro del bloque pacman" \
 check "hermes-agent-bin dentro del bloque pacman" grep -Fq 'upgrade_pkg hermes-agent-bin' "$STACK"
 check "dsh-desktop-linux dentro del bloque pacman" grep -Fq 'upgrade_pkg dsh-desktop-linux' "$STACK"
 check "upgrade_npm_global dsh" grep -Fq 'upgrade_npm_global "@deepseek-ai/dsh" dsh' "$STACK"
+check "dsh declara --allow-scripts de npm 12+" \
+  grep -Fq -- '--allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs' "$STACK"
 check "atomic se omite sin keys" grep -Fq 'sin updater sin keys; usar make atomic' "$STACK"
 check "servicio conserva /usr/bin en PATH" \
   grep -Eq '^Environment=PATH=.*:/usr/bin:/bin$' "$SERVICE"
@@ -266,11 +268,14 @@ write_pkg() {
   printf '{ "name": "@deepseek-ai/dsh", "version": "%s" }\n' "$1" > "$PKG_JSON"
 }
 
+DSH_ALLOW_SCRIPTS='--allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs'
+
 run_npm_to() {
   local dest=$1
+  shift
   updated=()
   failed=()
-  upgrade_npm_global "@deepseek-ai/dsh" dsh >"$dest" 2>&1
+  upgrade_npm_global "@deepseek-ai/dsh" dsh "$@" >"$dest" 2>&1
 }
 
 rm -rf "$NPM_PREFIX"
@@ -325,6 +330,58 @@ write_pkg "2.0.0"
 run_npm_to "$TMPDIR_TEST/out-npm-fail"
 check "dsh fail: note_fail" grep -q 'FALLÓ: npm install -g salió distinto de 0' "$TMPDIR_TEST/out-npm-fail"
 check "dsh fail: failed=dsh" [ "${failed[*]:-}" = dsh ]
+
+cat >"$MOCK_BIN/npm" <<'STUB'
+#!/usr/bin/env bash
+if [[ "${1:-}" == --version ]]; then
+  printf '%s\n' "${NPM_MOCK_VERSION:-0.0.0}"
+  exit 0
+fi
+if [[ -n "${NPM_ARGV_FILE:-}" ]]; then
+  printf '%s\n' "$*" > "$NPM_ARGV_FILE"
+fi
+if [[ "${1:-}" == install && "${2:-}" == -g ]]; then
+  prefix=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --prefix) prefix="$2"; shift 2 ;;
+      @deepseek-ai/dsh@latest)
+        mkdir -p "$prefix/lib/node_modules/@deepseek-ai/dsh"
+        printf '{ "name": "@deepseek-ai/dsh", "version": "2.0.0" }\n' \
+          > "$prefix/lib/node_modules/@deepseek-ai/dsh/package.json"
+        exit 0
+        ;;
+      *) shift ;;
+    esac
+  done
+  exit 1
+fi
+exit 1
+STUB
+chmod +x "$MOCK_BIN/npm"
+
+export NPM_MOCK_VERSION=12.6.1
+export NPM_ARGV_FILE="$TMPDIR_TEST/npm-argv-12"
+write_pkg "1.0.0"
+run_npm_to "$TMPDIR_TEST/out-npm-allow-12" "$DSH_ALLOW_SCRIPTS"
+check "dsh npm 12: pasa --allow-scripts" \
+  grep -Fq -- "$DSH_ALLOW_SCRIPTS" "$NPM_ARGV_FILE"
+check "dsh npm 12: update 1.0.0 → 2.0.0" \
+  grep -qE 'dsh[[:space:]]+1\.0\.0 → 2\.0\.0' "$TMPDIR_TEST/out-npm-allow-12"
+
+export NPM_MOCK_VERSION=11.5.2
+export NPM_ARGV_FILE="$TMPDIR_TEST/npm-argv-11"
+write_pkg "1.0.0"
+run_npm_to "$TMPDIR_TEST/out-npm-allow-11" "$DSH_ALLOW_SCRIPTS"
+if grep -Fq -- '--allow-scripts=' "$NPM_ARGV_FILE"; then
+  fail "dsh npm 11: omite --allow-scripts"
+else
+  pass "dsh npm 11: omite --allow-scripts"
+fi
+check "dsh npm 11: instala @latest" \
+  grep -Fq '@deepseek-ai/dsh@latest' "$NPM_ARGV_FILE"
+check "dsh npm 11: update 1.0.0 → 2.0.0" \
+  grep -qE 'dsh[[:space:]]+1\.0\.0 → 2\.0\.0' "$TMPDIR_TEST/out-npm-allow-11"
 
 # --- atomic skip si está en PATH ---------------------------------------------
 printf '%s\n' '#!/usr/bin/env bash
