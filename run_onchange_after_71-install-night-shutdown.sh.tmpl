@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# run_onchange_after_71-install-night-shutdown.sh.tmpl
+# Instala el apagado nocturno de la estación (23:45–05:00).
+# rf-night-shutdown hash: {{ include "scripts/rf-night-shutdown" | sha256sum }}
+# rf-night-shutdown.service hash: {{ include "scripts/systemd/rf-night-shutdown.service" | sha256sum }}
+# rf-night-shutdown.timer hash: {{ include "scripts/systemd/rf-night-shutdown.timer" | sha256sum }}
+# rf-night-guard.timer hash: {{ include "scripts/systemd/rf-night-guard.timer" | sha256sum }}
+# rf-night-warn15.service hash: {{ include "scripts/systemd/rf-night-warn15.service" | sha256sum }}
+# rf-night-warn15.timer hash: {{ include "scripts/systemd/rf-night-warn15.timer" | sha256sum }}
+# rf-night-warn5.service hash: {{ include "scripts/systemd/rf-night-warn5.service" | sha256sum }}
+# rf-night-warn5.timer hash: {{ include "scripts/systemd/rf-night-warn5.timer" | sha256sum }}
+# ==============================================================================
+set -euo pipefail
+
+if ! command -v systemctl >/dev/null 2>&1; then
+  echo "==> [chezmoi] systemd no disponible; no hay apagado nocturno que instalar."
+  exit 0
+fi
+
+if [[ $EUID -eq 0 ]]; then
+  sudo_cmd=()
+elif sudo -n true 2>/dev/null; then
+  sudo_cmd=(sudo)
+elif [[ "${RF_APPLY_FULL:-0}" == 1 ]]; then
+  echo "==> [chezmoi] ERROR: apagado nocturno sin sudo." >&2
+  exit 1
+else
+  echo "==> [chezmoi] Sin sudo: el apagado nocturno se aplica en el próximo apply con sudo."
+  exit 0
+fi
+
+SRC_DIR="{{ .chezmoi.sourceDir }}"
+PREFIX="${RF_NIGHT_SHUTDOWN_PREFIX:-}"
+
+install_file() {
+  local src="$1" dst="$2" mode="$3"
+  if [[ ! -f "$dst" ]] || ! cmp -s "$src" "$dst"; then
+    echo "==> [chezmoi] Instalando $dst..."
+    "${sudo_cmd[@]}" install -Dm"$mode" "$src" "$dst"
+    return 0
+  fi
+  return 1
+}
+
+changed=0
+units_changed=0
+
+if install_file "$SRC_DIR/scripts/rf-night-shutdown" "${PREFIX}/usr/local/bin/rf-night-shutdown" 755; then
+  changed=1
+fi
+
+for unit in \
+  rf-night-shutdown.service \
+  rf-night-shutdown.timer \
+  rf-night-guard.timer \
+  rf-night-warn15.service \
+  rf-night-warn15.timer \
+  rf-night-warn5.service \
+  rf-night-warn5.timer
+do
+  if install_file "$SRC_DIR/scripts/systemd/$unit" "${PREFIX}/etc/systemd/system/$unit" 644; then
+    changed=1
+    units_changed=1
+  fi
+done
+
+if [[ "$units_changed" -eq 1 ]]; then
+  "${sudo_cmd[@]}" systemctl daemon-reload
+fi
+
+enable_timer() {
+  local unit="$1"
+  if ! systemctl is-enabled --quiet "$unit" 2>/dev/null \
+    || ! systemctl is-active --quiet "$unit" 2>/dev/null; then
+    echo "==> [chezmoi] Habilitando $unit..."
+    "${sudo_cmd[@]}" systemctl enable --now "$unit"
+    changed=1
+  fi
+}
+
+# El servicio de arranque se habilita sin --now: un apply dentro de la
+# ventana no debe apagar a mitad de chezmoi. El corte lo hace
+# run_after_99-night-shutdown.sh al terminar el apply.
+if ! systemctl is-enabled --quiet rf-night-shutdown.service 2>/dev/null; then
+  echo "==> [chezmoi] Habilitando rf-night-shutdown.service..."
+  "${sudo_cmd[@]}" systemctl enable rf-night-shutdown.service
+  changed=1
+fi
+
+enable_timer rf-night-shutdown.timer
+enable_timer rf-night-guard.timer
+enable_timer rf-night-warn15.timer
+enable_timer rf-night-warn5.timer
+
+if [[ "$changed" -eq 0 ]]; then
+  echo "==> [chezmoi] [✓] apagado nocturno ya instalado."
+else
+  echo "==> [chezmoi] [✓] apagado nocturno instalado (23:45–05:00)."
+fi

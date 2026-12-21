@@ -1,0 +1,11 @@
+[Unit]
+Description=Reafirmar el apagado nocturno cada minuto entre 23:45 y 05:00
+
+[Timer]
+OnCalendar=*-*-* 23:45/1
+OnCalendar=*-*-* 00..04:*:00
+Persistent=false
+Unit=rf-night-shutdown.service
+
+[Install]
+WantedBy=timers.target

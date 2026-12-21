@@ -189,6 +189,17 @@ Al modificar `.chezmoidata/packages.json`, Chezmoi detecta el cambio de hash en 
 
 ---
 
+## Apagado nocturno (23:45–05:00)
+
+- **Política:** la estación se apaga a las 23:45 y no permanece usable hasta las 05:00. El encendido de la mañana lo hace la persona; no hay `rtcwake`.
+- **Avisos:** a las 23:30 y 23:40, `notify-send` persistente (`-u critical -t 0`) a cada sesión gráfica con UID ≥ 1000.
+- **Corte:** `rf-night-shutdown.timer` dispara `enforce` a las 23:45. El servicio de arranque y `rf-night-guard.timer` (cada minuto entre 23:45 y 04:59) vuelven a apagar si alguien enciende la PC dentro de la ventana. `run_after_99-night-shutdown.sh` hace el mismo corte al terminar un apply.
+- **Hook:** `run_onchange_after_71-install-night-shutdown.sh.tmpl` instala `/usr/local/bin/rf-night-shutdown` y las unidades en `/etc/systemd/system`. El servicio de boot se habilita sin `--now` para no cortar el apply a mitad. Sin sudo avisa y sale; con `RF_APPLY_FULL=1` falla. Excluido en `clavis-upstream`, `guest` y `sandbox`.
+- **Doctor:** `make doctor` avisa si `rf-night-shutdown.timer` no está habilitado.
+- **Prueba:** `scripts/tests/test-night-shutdown.sh`.
+
+---
+
 ## 🔄 Protocolo de Modificación y Despliegue Seguro
 
 1. **Área de Trabajo y Ubicaciones:**

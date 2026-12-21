@@ -1,0 +1,10 @@
+[Unit]
+Description=Apagar la PC a las 23:45
+
+[Timer]
+OnCalendar=*-*-* 23:45:00
+Persistent=false
+Unit=rf-night-shutdown.service
+
+[Install]
+WantedBy=timers.target
