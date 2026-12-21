@@ -5,37 +5,19 @@
 #   cursor-bin, antigravity, grok-bot, zcode, monocode-git   pacman
 #   rf-omaview                                          pacman ([omarchy-personal])
 #   antigravity-ide                     pacman si está en un repo, si no AUR
+#   pine           haku-subq-setup/bin/update-pine.sh (AppImage + TUI)
 # Uso: rf-stack-update
 # El timer de usuario lo corre cada hora y actualiza zcode si está instalado. Sin cambios y sin fallos, no notifica.
 set -euo pipefail
 
 if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
-  sed -n '2,9p' "$0"
+  sed -n '2,10p' "$0"
   exit 0
-fi
-
-: "${XDG_RUNTIME_DIR:=/run/user/$(id -u)}"
-export XDG_RUNTIME_DIR
-if [[ -z "${DBUS_SESSION_BUS_ADDRESS:-}" && -S "$XDG_RUNTIME_DIR/bus" ]]; then
-  export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
-fi
-
-lock="$XDG_RUNTIME_DIR/rf-stack-update.lock"
-mkdir -p "$XDG_RUNTIME_DIR"
-exec 9>"$lock"
-if ! flock -w 120 9; then
-  printf 'rf-stack-update: otra corrida sigue en curso\n' >&2
-  exit 1
-fi
-
-if [[ -t 0 && -t 1 ]]; then
-  sudo_cmd=(sudo)
-else
-  sudo_cmd=(sudo -n)
 fi
 
 updated=()
 failed=()
+sudo_cmd=(sudo -n)
 
 note_update() {
   updated+=("$1  $2 → $3")
@@ -208,6 +190,86 @@ build_aur_renamed() {
   return "$rc"
 }
 
+pine_ver() {
+  local link target base ver
+  link="${RF_PINE_APPIMAGE_LINK:-/z/appimages/pine/Pine.AppImage}"
+  if [[ -L "$link" || -e "$link" ]]; then
+    if [[ -L "$link" ]]; then
+      target="$(readlink "$link" 2>/dev/null || true)"
+    else
+      target="$link"
+    fi
+    base="$(basename "${target:-$link}")"
+    if [[ "$base" =~ Pine-([0-9]+(\.[0-9]+)*) ]]; then
+      printf '%s\n' "${BASH_REMATCH[1]}"
+      return 0
+    fi
+  fi
+  if command -v pine >/dev/null 2>&1; then
+    ver="$(pine version 2>/dev/null || true)"
+    if [[ "$ver" =~ ([0-9]+(\.[0-9]+)+) ]]; then
+      printf '%s\n' "${BASH_REMATCH[1]}"
+    fi
+  fi
+}
+
+pine_updater() {
+  local candidate
+  if [[ -n "${RF_PINE_UPDATER:-}" ]]; then
+    printf '%s\n' "$RF_PINE_UPDATER"
+    return 0
+  fi
+  for candidate in \
+    /z-home-repos/repos/haku-subq-setup/master/bin/update-pine.sh \
+    /z/haku-subq-setup/bin/update-pine.sh
+  do
+    if [[ -x "$candidate" ]]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  command -v update-pine.sh 2>/dev/null || true
+}
+
+# update-pine.sh llama a sudo por dentro. Sin TTY (timer systemd) un sudo
+# interactivo se queda esperando. Prefijamos sudo -n y cerramos stdin.
+run_pine_updater() {
+  local updater=$1 wrapdir rc=0
+  if [[ -t 0 && -t 1 ]]; then
+    "$updater"
+    return
+  fi
+  wrapdir="$(mktemp -d)"
+  cat >"$wrapdir/sudo" <<'WRAP'
+#!/usr/bin/env bash
+exec /usr/bin/sudo -n "$@"
+WRAP
+  chmod +x "$wrapdir/sudo"
+  PATH="$wrapdir:${PATH:-/usr/bin:/bin}" "$updater" </dev/null || rc=$?
+  rm -rf "$wrapdir"
+  return "$rc"
+}
+
+upgrade_pine() {
+  local updater before after
+  updater="$(pine_updater)"
+  if [[ -z "$updater" || ! -x "$updater" ]]; then
+    note_skip pine "update-pine.sh no encontrado"
+    return 0
+  fi
+  before="$(pine_ver || true)"
+  if ! run_pine_updater "$updater"; then
+    note_fail pine "update-pine.sh salió distinto de 0"
+    return 0
+  fi
+  after="$(pine_ver || true)"
+  if [[ -n "$after" && "$after" != "$before" ]]; then
+    note_update pine "${before:-ausente}" "$after"
+  else
+    note_same pine "${after:-$before}"
+  fi
+}
+
 upgrade_pkg() {
   local pkg=$1 before remote
   before="$(pkg_ver "$pkg")"
@@ -272,24 +334,54 @@ upgrade_pkg() {
   fi
 }
 
-upgrade_mise antigravity-cli agy
-ensure_mise opencode opencode
+rf_stack_update_main() {
+  : "${XDG_RUNTIME_DIR:=/run/user/$(id -u)}"
+  export XDG_RUNTIME_DIR
+  if [[ -z "${DBUS_SESSION_BUS_ADDRESS:-}" && -S "$XDG_RUNTIME_DIR/bus" ]]; then
+    export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+  fi
 
-if refresh_pacman; then
-  upgrade_pkg cursor-bin
-  upgrade_pkg antigravity
-  upgrade_pkg grok-bot
-  upgrade_pkg zcode
-  upgrade_pkg antigravity-ide
-  ensure_pkg monocode-git
-  upgrade_pkg rf-omaview
-fi
+  local lock="$XDG_RUNTIME_DIR/rf-stack-update.lock"
+  mkdir -p "$XDG_RUNTIME_DIR"
+  exec 9>"$lock"
+  if ! flock -w 120 9; then
+    printf 'rf-stack-update: otra corrida sigue en curso\n' >&2
+    exit 1
+  fi
 
-if ((${#updated[@]})); then
-  notify normal "Stack actualizado" "$(printf '%s\n' "${updated[@]}")"
+  if [[ -t 0 && -t 1 ]]; then
+    sudo_cmd=(sudo)
+  else
+    sudo_cmd=(sudo -n)
+  fi
+
+  updated=()
+  failed=()
+
+  upgrade_mise antigravity-cli agy
+  ensure_mise opencode opencode
+  upgrade_pine
+
+  if refresh_pacman; then
+    upgrade_pkg cursor-bin
+    upgrade_pkg antigravity
+    upgrade_pkg grok-bot
+    upgrade_pkg zcode
+    upgrade_pkg antigravity-ide
+    ensure_pkg monocode-git
+    upgrade_pkg rf-omaview
+  fi
+
+  if ((${#updated[@]})); then
+    notify normal "Stack actualizado" "$(printf '%s\n' "${updated[@]}")"
+  fi
+  if ((${#failed[@]})); then
+    notify critical "Stack: falló una actualización" "$(printf '%s\n' "${failed[@]}")"
+    exit 1
+  fi
+  exit 0
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  rf_stack_update_main "$@"
 fi
-if ((${#failed[@]})); then
-  notify critical "Stack: falló una actualización" "$(printf '%s\n' "${failed[@]}")"
-  exit 1
-fi
-exit 0
