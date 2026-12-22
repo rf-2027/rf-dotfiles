@@ -79,6 +79,7 @@ Archivos y enlaces que deben existir idénticos en todos los perfiles del sistem
 ### 2. Perfil Clavis (`niri*`, salvo `niri-upstream`)
 Archivos de la experiencia Wayland Clavis Shell (Quickshell) y Niri:
 - `dot_config/niri/`: `config.kdl`, atajos de teclado, reglas de ventana, acciones y esquinas.
+- `.personal/niri/config.kdl` + `dot_config/niri/config.kdl.tmpl`: al iniciar sesión se lanzan la app GUI de Pine (`spawn-at-startup "gtk-launch" "pine-desktop"`) y X Bookmarks (`spawn-at-startup "gtk-launch" "X Bookmarks"`). Ambos abren en el escritorio 2 con `workspace "1"`, `workspace "2"` y dos reglas `window-rule` con `match at-startup=true` y `open-on-workspace "2"`. Los app-id Wayland reales son `pine-desktop` y `chrome-robert-flo.github.io__x-bookmarks_-Default` (no `Pine`, que es el `StartupWMClass` del `.desktop`). Aplica a `niri`, `niri-classic` y `niri-test`; `niri-upstream` y `niri-haku` usan `.upstream/niri/config.kdl` y no lo reciben. `gtk-launch` viene de `gtk3` (`.chezmoidata/packages.json`). Prueba: `scripts/tests/test-niri-startup-apps.sh`.
 - `dot_config/clavis/config.json.tmpl`: Configuración central de Clavis Shell (con `{{ .chezmoi.homeDir }}`). Si `make diff` lo marca, la sección de drift de abajo dice qué mecanismo usar.
 - `dot_config/gtk-3.0/`, `dot_config/gtk-4.0/`: Temas visuales MacTahoe Dark GTK.
 - `dot_config/fcitx5/`: Tema visual Matugen para métodos de entrada.

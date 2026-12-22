@@ -76,6 +76,7 @@
       "gst-plugins-good",
       "gst-plugins-ugly",
       "gtk-layer-shell",
+      "gtk3",
       "gum",
       "helix",
       "herdr-app",
