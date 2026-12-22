@@ -297,6 +297,10 @@ spawn-at-startup "/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1"
 spawn-at-startup "key" "clipboard" "--daemon"
 spawn-at-startup "clavis-sticky-daemon.sh"
 
+// Al iniciar sesión: app GUI de Pine y X Bookmarks (se abren en el escritorio 2).
+spawn-at-startup "gtk-launch" "pine-desktop"
+spawn-at-startup "gtk-launch" "X Bookmarks"
+
 // To run a shell command (with variables, pipes, etc.), use spawn-sh-at-startup:
 // spawn-sh-at-startup "qs -c ~/source/qs/MyAwesomeShell"
 
@@ -424,6 +428,20 @@ window-rule {
     default-window-height { proportion 0.75; }
     geometry-corner-radius 16
     clip-to-geometry true
+}
+
+// Escritorio 2 persistente: las apps lanzadas al inicio abren ahí.
+workspace "1"
+workspace "2"
+
+window-rule {
+    match at-startup=true app-id=r#"^pine-desktop$"#
+    open-on-workspace "2"
+}
+
+window-rule {
+    match at-startup=true app-id=r#"^chrome-robert-flo\.github\.io__x-bookmarks_-Default$"#
+    open-on-workspace "2"
 }
 
 binds {
