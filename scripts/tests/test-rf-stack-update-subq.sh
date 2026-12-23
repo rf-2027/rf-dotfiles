@@ -24,8 +24,8 @@ if command -v shellcheck >/dev/null 2>&1; then
 fi
 check "rf-stack-update sin rutas /home/<user>" \
   [ -z "$(grep -F '/home/' "$STACK" 2>/dev/null || true)" ]
-check "cabecera documenta pine, mira, takt e infinitary" \
-  grep -Fq 'pine, mira, takt, infinitary   haku-subq-setup/bin/update-*.sh' "$STACK"
+check "cabecera documenta pine, mira, takt, imbue-studio e infinitary" \
+  grep -Fq 'pine, mira, takt, imbue-studio, infinitary   haku-subq-setup/bin/update-*.sh' "$STACK"
 check "--help cubre atomic y haku-keys" \
   grep -Fq "sed -n '2,15p'" "$STACK"
 check "no toca haku-keys" grep -Fq 'No toca ~/.config/haku-keys/' "$STACK"
@@ -60,7 +60,7 @@ check "atomic se omite sin keys" grep -Fq 'sin updater sin keys; usar make atomi
 check "servicio conserva /usr/bin en PATH" \
   grep -Eq '^Environment=PATH=.*:/usr/bin:/bin$' "$SERVICE"
 check "AGENTS.md documenta el stack haku-subq-setup" \
-  grep -Fq '`pine`, `mira`, `takt`, `infinitary`' "$AGENTS_DOC"
+  grep -Fq '`pine`, `mira`, `takt`, `imbue-studio`, `infinitary`' "$AGENTS_DOC"
 
 source "$STACK"
 
@@ -216,6 +216,52 @@ STUB
 run_subq_to "$TMPDIR_TEST/out-takt-empty" takt update-takt.sh takt_ver
 check "takt sin versión: note_update actualizado" \
   grep -qE 'takt[[:space:]]+ausente → actualizado' "$TMPDIR_TEST/out-takt-empty"
+
+# --- imbue-studio (AppImage) -------------------------------------------------
+IMBUE_DIR="$TMPDIR_TEST/appimages/imbue-studio"
+mkdir -p "$IMBUE_DIR"
+export RF_IMBUE_STUDIO_APPIMAGE_LINK="$IMBUE_DIR/ImbueStudio.AppImage"
+
+point_imbue() {
+  ln -sfn "ImbueStudio-$1-x86_64.AppImage" "$RF_IMBUE_STUDIO_APPIMAGE_LINK"
+}
+
+rm_updater update-imbue-studio.sh
+point_imbue "0.11.0-oldbuildid"
+run_subq_to "$TMPDIR_TEST/out-skip-imbue" imbue-studio update-imbue-studio.sh imbue_studio_ver
+check "imbue-studio skip: script ausente" grep -q 'update-imbue-studio.sh no encontrado' "$TMPDIR_TEST/out-skip-imbue"
+check "imbue-studio skip: sin failed" [ "${#failed[@]}" -eq 0 ]
+
+write_updater update-imbue-studio.sh <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+ln -sfn "ImbueStudio-0.12.0-261216ozwk59xqz-x86_64.AppImage" "$RF_IMBUE_STUDIO_APPIMAGE_LINK"
+STUB
+point_imbue "0.11.0-oldbuildid"
+run_subq_to "$TMPDIR_TEST/out-up-imbue" imbue-studio update-imbue-studio.sh imbue_studio_ver
+check "imbue-studio update: enlace 0.12.0-261216ozwk59xqz" \
+  [ "$(readlink "$RF_IMBUE_STUDIO_APPIMAGE_LINK")" = "ImbueStudio-0.12.0-261216ozwk59xqz-x86_64.AppImage" ]
+check "imbue-studio update: note_update" \
+  grep -qE 'imbue-studio[[:space:]]+0\.11\.0-oldbuildid → 0\.12\.0-261216ozwk59xqz' "$TMPDIR_TEST/out-up-imbue"
+check "imbue-studio update: anota updated" [ "${#updated[@]}" -eq 1 ]
+
+write_updater update-imbue-studio.sh <<'STUB'
+#!/usr/bin/env bash
+exit 0
+STUB
+point_imbue "0.12.0-261216ozwk59xqz"
+run_subq_to "$TMPDIR_TEST/out-same-imbue" imbue-studio update-imbue-studio.sh imbue_studio_ver
+check "imbue-studio same: note_same" \
+  grep -qE 'imbue-studio[[:space:]]+0\.12\.0-261216ozwk59xqz$' "$TMPDIR_TEST/out-same-imbue"
+check "imbue-studio same: sin updated" [ "${#updated[@]}" -eq 0 ]
+
+write_updater update-imbue-studio.sh <<'STUB'
+#!/usr/bin/env bash
+exit 2
+STUB
+run_subq_to "$TMPDIR_TEST/out-fail-imbue" imbue-studio update-imbue-studio.sh imbue_studio_ver
+check "imbue-studio fail: note_fail" \
+  grep -q 'FALLÓ: update-imbue-studio.sh salió distinto de 0' "$TMPDIR_TEST/out-fail-imbue"
 
 # --- infinitary (pacman -Q) --------------------------------------------------
 cat >"$MOCK_BIN/pacman" <<'STUB'
