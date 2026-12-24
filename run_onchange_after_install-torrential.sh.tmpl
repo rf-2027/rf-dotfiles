@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# run_onchange_after_install-torrential.sh.tmpl
+# Instala el binario oficial de nexxeln/torrential si falta en ~/.local/bin,
+# habilita el servicio systemd --user (engine) e instala la skill para agentes.
+# Una vez instalado, updates: auto de torrential lo mantiene al día.
+# ==============================================================================
+set -euo pipefail
+
+{{- if or (eq .chezmoi.username "guest") (eq .chezmoi.username "sandbox") }}
+exit 0
+{{- else }}
+
+TARGET_HOME="${TORRENTIAL_HOME:-{{ .chezmoi.homeDir }}}"
+INSTALL_DIR="${TORRENTIAL_INSTALL_DIR:-$TARGET_HOME/.local/bin}"
+BIN="$INSTALL_DIR/torrential"
+UNIT_DIR="$TARGET_HOME/.config/systemd/user"
+export HOME="$TARGET_HOME"
+export PATH="$INSTALL_DIR:$PATH"
+
+echo "==> [chezmoi] Configurando torrential para {{ .chezmoi.username }}..."
+
+fail_or_warn() {
+  if [[ "${RF_APPLY_FULL:-0}" == 1 ]]; then
+    echo "==> [chezmoi] ERROR: apply completo (make apply*): $1 (código $2)." >&2
+    exit 1
+  fi
+  echo "==> [chezmoi] Aviso: $1 (código $2); omitiendo para no bloquear chezmoi."
+  exit 0
+}
+
+if [[ ! -x "$BIN" ]]; then
+  if ! command -v curl >/dev/null 2>&1; then
+    fail_or_warn "curl no disponible para instalar torrential" 127
+  fi
+  case "$(uname -s) $(uname -m)" in
+    "Linux x86_64") target="x86_64-unknown-linux-musl" ;;
+    "Linux aarch64"|"Linux arm64") target="aarch64-unknown-linux-musl" ;;
+    *)
+      fail_or_warn "arquitectura no soportada por torrential: $(uname -s) $(uname -m)" 1
+      ;;
+  esac
+
+  url="https://github.com/nexxeln/torrential/releases/latest/download"
+  asset="torrential-${target}.tar.gz"
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+
+  echo "==> [chezmoi] Descargando $asset..."
+  for file in "$asset" "$asset.sha256"; do
+    dl_status=0
+    curl -fsSL "$url/$file" -o "$tmp/$file" || dl_status=$?
+    if [[ "$dl_status" -ne 0 ]]; then
+      fail_or_warn "no se pudo descargar $url/$file" "$dl_status"
+    fi
+  done
+
+  if ! (cd "$tmp" && sha256sum -c "$asset.sha256" >/dev/null 2>&1); then
+    fail_or_warn "checksum inválido para $asset" 1
+  fi
+
+  tar -xzf "$tmp/$asset" -C "$tmp"
+  mkdir -p "$INSTALL_DIR"
+  cp "$tmp/torrential" "$INSTALL_DIR/.torrential.new"
+  chmod 755 "$INSTALL_DIR/.torrential.new"
+  mv -f "$INSTALL_DIR/.torrential.new" "$BIN"
+  echo "==> [chezmoi] torrential instalado: $("$BIN" --version 2>/dev/null || true)"
+else
+  echo "==> [chezmoi] torrential ya está instalado: $("$BIN" --version 2>/dev/null || true)"
+fi
+
+# Habilita el servicio de usuario (idempotente; tolera modo headless sin bus systemd --user)
+if ! "$BIN" engine install >/dev/null 2>&1; then
+  mkdir -p "$UNIT_DIR/default.target.wants"
+  cat >"$UNIT_DIR/torrential.service" <<EOF
+[Unit]
+Description=torrential engine
+
+[Service]
+ExecStart="$BIN" daemon run --service
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+EOF
+  ln -sfn "../torrential.service" "$UNIT_DIR/default.target.wants/torrential.service"
+  echo "==> [chezmoi] torrential.service creado en modo headless para el próximo login."
+fi
+
+# Instala/actualiza la skill de torrential en ~/.agents/skills y ~/.claude/skills
+skill_status=0
+"$BIN" skill install >/dev/null 2>&1 || skill_status=$?
+if [[ "$skill_status" -ne 0 ]]; then
+  fail_or_warn "torrential skill install falló" "$skill_status"
+fi
+
+echo "==> [chezmoi] torrential listo (binario, engine y skill)."
+{{- end }}

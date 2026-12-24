@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# rf-torrential-webapp — Lanzador bilingüe para la webapp local de torrential
+# ==============================================================================
+# Uso:
+#   rf-torrential-webapp [auto|es] [args extra para ravn-launch-webapp...]
+#
+# Cambia el idioma activo en ~/.config/torrential/config.yaml en caliente
+# (el daemon lo re-lee en cada búsqueda/play sin reiniciar), asegura que el
+# engine esté corriendo y abre http://localhost:<puerto>/ en un perfil aislado
+# de Chrome para que cada lanzador emita un App ID Wayland único en Niri:
+#   - auto -> chrome-localhost__-TorrentialEN
+#   - es   -> chrome-localhost__-TorrentialES
+# ==============================================================================
+set -euo pipefail
+
+export PATH="$PATH:$HOME/.local/bin"
+
+MODE="${1:-auto}"
+if [[ $# -gt 0 ]]; then
+  shift
+fi
+
+case "$MODE" in
+  es|spanish)
+    LANG_ARG="spanish"
+    PROFILE_KEY="es"
+    PROFILE_DIR="TorrentialES"
+    ;;
+  auto|en|english|original)
+    LANG_ARG="auto"
+    PROFILE_KEY="en"
+    PROFILE_DIR="TorrentialEN"
+    ;;
+  *)
+    echo "Uso: rf-torrential-webapp [auto|es] [args...]" >&2
+    exit 2
+    ;;
+esac
+
+if ! command -v torrential >/dev/null 2>&1; then
+  echo "Error: torrential no está instalado en PATH (~/.local/bin/torrential)." >&2
+  exit 1
+fi
+
+torrential setup --language "$LANG_ARG" >/dev/null
+
+URL=""
+if web_json="$(torrential web --no-open --json 2>/dev/null)"; then
+  URL="$(python3 -c 'import json,sys; print(json.loads(sys.stdin.read()).get("url",""))' <<<"$web_json" 2>/dev/null || true)"
+fi
+URL="${URL:-http://127.0.0.1:47919}"
+# Usar localhost en lugar de 127.0.0.1 evita colisionar con OpenClaw Dashboard
+# y garantiza el prefijo chrome-localhost__-<ProfileDir> en Wayland.
+URL="${URL/http:\/\/127.0.0.1/http:\/\/localhost}"
+[[ "$URL" == */ ]] || URL="${URL}/"
+
+DATA_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/rf-torrential-webapp/$PROFILE_KEY"
+mkdir -p "$DATA_DIR"
+
+if command -v ravn-launch-webapp >/dev/null 2>&1; then
+  exec ravn-launch-webapp "$URL" \
+    --user-data-dir="$DATA_DIR" \
+    --profile-directory="$PROFILE_DIR" \
+    --no-first-run \
+    --no-default-browser-check \
+    "$@"
+elif command -v xdg-open >/dev/null 2>&1; then
+  exec xdg-open "$URL"
+else
+  echo "Error: no se encontró ravn-launch-webapp ni xdg-open para abrir $URL" >&2
+  exit 1
+fi

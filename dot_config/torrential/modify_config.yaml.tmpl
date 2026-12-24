@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""modify_config.yaml.tmpl — Converge claves estables de ~/.config/torrential/config.yaml.
+
+Fija updates: auto, player: mpv y subtitles.online: true sin sobrescribir
+preferences (que alternan rf-torrential-webapp es/auto) ni sources.torznab
+(que puede contener API keys locales de Prowlarr/Jackett). Si las claves ya
+coinciden, devuelve la entrada intacta byte por byte para cero drift.
+"""
+
+import re
+import sys
+
+raw = sys.stdin.read()
+
+has_updates = re.search(r"(?m)^updates:\s*auto\s*(?:#.*)?$", raw) is not None
+has_player = re.search(r"(?m)^player:\s*mpv\s*(?:#.*)?$", raw) is not None
+has_subtitles_online = (
+    re.search(r"(?ms)^subtitles:\s*\n(?:[ \t]+[^\n]*\n)*?[ \t]+online:\s*true\s*(?:#.*)?$", raw)
+    is not None
+)
+
+if has_updates and has_player and has_subtitles_online:
+    sys.stdout.write(raw)
+    sys.exit(0)
+
+text = raw
+
+def set_top_level(doc: str, key: str, value: str) -> str:
+    pattern = re.compile(rf"(?m)^{re.escape(key)}:\s*.*$")
+    if pattern.search(doc):
+        return pattern.sub(f"{key}: {value}", doc, count=1)
+    if doc and not doc.endswith("\n"):
+        doc += "\n"
+    return doc + f"{key}: {value}\n"
+
+def set_subtitles_online(doc: str) -> str:
+    block_re = re.compile(r"(?m)^subtitles:\s*(?:#.*)?\n((?:[ \t]+[^\n]*(?:\n|$))*)")
+    m = block_re.search(doc)
+    if not m:
+        if doc and not doc.endswith("\n"):
+            doc += "\n"
+        return doc + "subtitles:\n  online: true\n"
+    body = m.group(1)
+    online_re = re.compile(r"(?m)^([ \t]+)online:\s*.*$")
+    if online_re.search(body):
+        new_body = online_re.sub(r"\1online: true", body, count=1)
+    else:
+        indent_m = re.search(r"(?m)^([ \t]+)\S", body)
+        indent = indent_m.group(1) if indent_m else "  "
+        if body and not body.endswith("\n"):
+            body += "\n"
+        new_body = body + f"{indent}online: true\n"
+    return doc[: m.start(1)] + new_body + doc[m.end(1) :]
+
+text = set_top_level(text, "updates", "auto")
+text = set_top_level(text, "player", "mpv")
+text = set_subtitles_online(text)
+
+sys.stdout.write(text)
