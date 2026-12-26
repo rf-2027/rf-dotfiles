@@ -7,9 +7,9 @@ set -euo pipefail
 ART_DIR="${PIXFETCH_DIR:-/z/pixel-art}"
 URL="https://github.com/alexsh-coder/quickshell-dots/releases/download/v1.0/pixel-art.zip"
 
-# /z puede no existir en equipos sin almacenamiento compartido.
-if [[ ! -d "$(dirname "$ART_DIR")" ]]; then
-  echo "==> [chezmoi] pixel-art: $(dirname "$ART_DIR") no existe; se omite."
+# /z/pixel-art la crea el dúo de carpetas; aquí solo se instalan los archivos.
+if [[ ! -d "$ART_DIR" ]]; then
+  echo "==> [chezmoi] pixel-art: $ART_DIR no existe; se omite."
   exit 0
 fi
 
@@ -32,7 +32,6 @@ unzip -oq "$tmp/pixel-art.zip" -d "$tmp/x"
 src="$tmp/x/pixel-art"
 [[ -d "$src" ]] || src="$tmp/x"
 
-mkdir -p "$ART_DIR"
 cp -r "$src/." "$ART_DIR/"
 chgrp -R wheel "$ART_DIR" 2>/dev/null || true
 chmod -R g+rX,o-rwx "$ART_DIR" 2>/dev/null || true
