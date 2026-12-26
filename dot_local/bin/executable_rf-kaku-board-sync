@@ -84,16 +84,12 @@ if [[ ! -f "$STORE" ]]; then
     "no existe el archivo de base local: $STORE"
 fi
 
-# Crear el clon dedicado automáticamente si aún no existe
+# Solo el dúo de carpetas clona /z/kaku-board-sync. Un clon que ya existe se queda.
 if [[ ! -e "$CLONE_DIR" ]]; then
-  mkdir -p "$(dirname "$CLONE_DIR")"
-  if ! git clone --quiet "$REPO_URL" "$CLONE_DIR" </dev/null; then
-    rm -rf "$CLONE_DIR"
-    fail_alert "clone-failed" \
-      "kaku-board: error al clonar kaku-board-data" \
-      "No se pudo clonar $REPO_URL en $CLONE_DIR; revisá red o SSH." \
-      "falló git clone de $REPO_URL en $CLONE_DIR"
-  fi
+  fail_alert "clone-missing" \
+    "kaku-board: falta el clon de kaku-board-data" \
+    "No existe $CLONE_DIR; el dúo de carpetas es quien clona. No se crea /z desde aquí." \
+    "no existe el clon $CLONE_DIR; el dúo de carpetas es quien clona"
 fi
 
 if [[ ! -d "$CLONE_DIR/.git" && ! -f "$CLONE_DIR/.git" ]]; then

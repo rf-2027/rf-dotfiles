@@ -343,21 +343,17 @@ check "base corrupta: detecta fallo de integrity_check" grep -qi 'integrity_chec
 check "base corrupta: no empuja ni altera remoto ni clon" check_corrupt_untouched
 check "base corrupta: emite notificación" [ "$(notify_count "$C_CORRUPT")" -eq 1 ]
 
-# --- 7. Clon faltante (auto-clonación) ----------------------------------------
+# --- 7. Clon faltante (ya no se clona ni se crea /z) ---------------------------
 C_NOCLONE="$(setup_case noclone)"
 sqlite3 "$C_NOCLONE/store/OpenBoard.sqlite" "INSERT INTO tasks(title) VALUES ('Desde clon auto');"
 r_head_before="$(remote_head "$C_NOCLONE")"
 auto_clone="$C_NOCLONE/nested/auto-clone"
-rc=0
-run_sync "$C_NOCLONE" RF_KAKU_BOARD_SYNC_DIR="$auto_clone" >/dev/null 2>&1 || rc=$?
-check_noclone_pushed() {
-  [[ "$(remote_head "$C_NOCLONE")" != "$r_head_before" ]] &&
-    remote_board_has "$C_NOCLONE" "Desde clon auto"
-}
-check "clon faltante: clona automáticamente y sale con 0" [ "$rc" -eq 0 ]
-check "clon faltante: creó el repositorio git en destino" [ -d "$auto_clone/.git" ]
-check "clon faltante: sincronizó cambios hacia remoto" check_noclone_pushed
-check "clon faltante: no emite notificación" [ "$(notify_count "$C_NOCLONE")" -eq 0 ]
+noclone_out="$(run_sync "$C_NOCLONE" RF_KAKU_BOARD_SYNC_DIR="$auto_clone" 2>&1)" || rc=$?
+rc="${rc:-0}"
+check "clon faltante: sale distinto de 0" [ "$rc" -ne 0 ]
+check "clon faltante: no crea el directorio destino" [ ! -e "$auto_clone" ]
+check "clon faltante: no altera el remoto" [ "$(remote_head "$C_NOCLONE")" = "$r_head_before" ]
+check "clon faltante: avisa que clona el dúo" grep -qi 'dúo\|duo' <<<"$noclone_out"
 
 # --- 8. Lock exclusivo (dos corridas simultáneas) -----------------------------
 C_LOCK="$(setup_case lock)"
