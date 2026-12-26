@@ -2,12 +2,6 @@
 # ==============================================================================
 # run_onchange_after_02-install-system-tools.sh.tmpl
 # Instalación y sincronización de herramientas globales del sistema (/usr/local/bin)
-# yt-audio hash: {{ include "scripts/yt-audio" | sha256sum }}
-# yt-audio-playlist hash: {{ include "scripts/yt-audio-playlist" | sha256sum }}
-# yt-common.sh hash: {{ include "scripts/yt-common.sh" | sha256sum }}
-# yt-video hash: {{ include "scripts/yt-video" | sha256sum }}
-# yt-video-playlist hash: {{ include "scripts/yt-video-playlist" | sha256sum }}
-# yt-x hash: {{ include "scripts/yt-x" | sha256sum }}
 # spicetify-permissions.hook hash: {{ include "scripts/spicetify-permissions.hook" | sha256sum }}
 # ==============================================================================
 set -euo pipefail
@@ -31,11 +25,4 @@ if [[ "$CAN_SUDO" == false ]]; then
 fi
 
 echo "==> [chezmoi] Sincronizando utilidades globales en /usr/local/bin..."
-$SUDO_CMD install -Dm644 "{{ .chezmoi.sourceDir }}/scripts/yt-common.sh" /usr/local/lib/yt-tools/yt-common.sh
-$SUDO_CMD install -Dm755 "{{ .chezmoi.sourceDir }}/scripts/yt-audio" /usr/local/bin/yt-audio
-$SUDO_CMD install -Dm755 "{{ .chezmoi.sourceDir }}/scripts/yt-audio-playlist" /usr/local/bin/yt-audio-playlist
-$SUDO_CMD install -Dm755 "{{ .chezmoi.sourceDir }}/scripts/yt-video" /usr/local/bin/yt-video
-$SUDO_CMD install -Dm755 "{{ .chezmoi.sourceDir }}/scripts/yt-video-playlist" /usr/local/bin/yt-video-playlist
-$SUDO_CMD install -Dm755 "{{ .chezmoi.sourceDir }}/scripts/yt-x" /usr/local/bin/yt-x
-$SUDO_CMD rm -f /usr/local/bin/yt-playlist
 $SUDO_CMD install -Dm644 "{{ .chezmoi.sourceDir }}/scripts/spicetify-permissions.hook" /etc/pacman.d/hooks/spicetify-permissions.hook
