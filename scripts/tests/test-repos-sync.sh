@@ -97,40 +97,31 @@ EOF
 chmod +x "$WORK/fakebin/systemctl"
 
 RF_REPOS_SYNC_HOME="$SB_HOME" \
-RF_REPOS_SYNC_ETC_GITCONFIG="$WORK/etc-gitconfig" \
 RF_REPOS_SYNC_SYSTEMCTL="/nonexistent/systemctl" \
   bash "$WORK/hook.sh" >/dev/null
 
 check_hook_headless() {
-  local safe_dirs d
-  safe_dirs="$(git config --file "$WORK/etc-gitconfig" --get-all safe.directory 2>/dev/null || true)"
-  for d in "/z" "/z/*" "/zt" "/zt/*" "/z-drive" "/z-drive/*" "/z-home-repos" "/z-home-repos/*"; do
-    grep -Fxq "$d" <<<"$safe_dirs" || return 1
-  done
-  [[ ! -e "$SB_HOME/.local/bin/rf-repos-sync" ]] &&
+  ! grep -Fq 'git config --file' "$WORK/hook.sh" &&
+    [[ ! -e "$SB_HOME/.local/bin/rf-repos-sync" ]] &&
     [[ -f "$SB_HOME/.config/systemd/user/rf-repos-sync.service" ]] &&
-    grep -q 'ExecStart=/usr/bin/ravn-wt sync --github --from-systemd' "$SB_HOME/.config/systemd/user/rf-repos-sync.service" &&
+    grep -q "ExecStart=${RF_REPOS_SYNC_WT_BIN:-/usr/bin/ravn-wt} sync --github --from-systemd" "$SB_HOME/.config/systemd/user/rf-repos-sync.service" &&
     [[ -f "$SB_HOME/.config/systemd/user/rf-repos-sync.timer" ]] &&
     [[ -L "$SB_HOME/.config/systemd/user/timers.target.wants/rf-repos-sync.timer" ]] &&
     grep -q '^OnStartupSec=30s$' "$SB_HOME/.config/systemd/user/rf-repos-sync.timer"
 }
-check "hook headless instala unidades, safe.directory (/z,/zt,/z-drive,/z-home-repos) y retira wrapper" check_hook_headless
+check "hook headless instala unidades (safe.directory delegado a aur-shared_dir) y retira wrapper" check_hook_headless
 
 : > "$WORK/systemctl.log"
 FAKE_SYSTEMCTL_LOG="$WORK/systemctl.log" \
 RF_REPOS_SYNC_HOME="$SB_HOME" \
-RF_REPOS_SYNC_ETC_GITCONFIG="$WORK/etc-gitconfig" \
 RF_REPOS_SYNC_SYSTEMCTL="$WORK/fakebin/systemctl" \
   bash "$WORK/hook.sh" >/dev/null
 
 check_hook_active_bus() {
-  local count_root
-  count_root="$(git config --file "$WORK/etc-gitconfig" --get-all safe.directory | grep -Fxc "/z-home-repos")"
-  [[ "$count_root" -eq 1 ]] &&
-    grep -q -- '--user daemon-reload' "$WORK/systemctl.log" &&
+  grep -q -- '--user daemon-reload' "$WORK/systemctl.log" &&
     grep -q -- '--user start --no-block rf-repos-sync.service' "$WORK/systemctl.log"
 }
-check "hook con bus activo es idempotente en safe.directory y dispara start --no-block" check_hook_active_bus
+check "hook con bus activo recarga unidades y dispara start --no-block" check_hook_active_bus
 
 # --- 4. Integración real con `ravn-wt sync --github --config` (si >= 0.4.0) ---
 REMOTE_DIR="$WORK/remotes/demo.git"
