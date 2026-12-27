@@ -216,6 +216,8 @@ t3code-telemetry.sh
 # systemd: solo arrancar Clavis; fuera updaters, máscaras y servicios de apps
 .config/systemd/user/brief.service
 .config/systemd/user/brief.timer
+.config/systemd/user/clavis-shell.service.wants/**
+.config/systemd/user/dropbox.service.d/**
 .config/systemd/user/dunst.service
 .config/systemd/user/mako.service
 .config/systemd/user/swaync.service
@@ -267,6 +269,8 @@ t3code-telemetry.sh
 
 # Statusline de Grok, skills-sync, repos-sync y kaku-board: todas las secciones, excepto guest y sandbox
 {{ if or (eq .chezmoi.username "guest") (eq .chezmoi.username "sandbox") }}
+.config/systemd/user/clavis-shell.service.wants/dropbox.service
+.config/systemd/user/dropbox.service.d/**
 00-xdg-trash.sh
 .grok/statusline.sh
 .config/ravn-wt/**
