@@ -24,6 +24,11 @@ backups/**
 .config/chezmoi/chezmoi.toml
 {{ end }}
 
+# Solo sembrar la disposición de monitores Dell + Sony TV en esta máquina
+{{ if ne .chezmoi.hostname "omarchy-dell-optiplex5040" }}
+.config/niri/clavis/outputs.kdl
+{{ end }}
+
 # Auto-detect profile based on username or CHEZMOI_PROFILE
 {{- $profile := env "CHEZMOI_PROFILE" -}}
 {{- if not $profile -}}
