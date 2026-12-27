@@ -310,8 +310,8 @@ check_ignored() {
 check_ignored "niri" "no"
 check_ignored "niri-classic" "no"
 check_ignored "omarchy" "no"
-check_ignored "niri-upstream" "yes"
-check_ignored "niri-haku" "yes"
+check_ignored "niri-upstream" "no"
+check_ignored "niri-haku" "no"
 check_ignored "guest" "yes"
 check_ignored "sandbox" "yes"
 
