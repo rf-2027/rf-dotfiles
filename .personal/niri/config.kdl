@@ -493,6 +493,7 @@ binds {
     XF86AudioMute        allow-when-locked=true hotkey-overlay-title="Volume: Mute" { spawn-sh "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"; }
     XF86AudioMicMute     allow-when-locked=true hotkey-overlay-title="Mic: Mute" { spawn-sh "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle"; }
     Mod+Shift+M          allow-when-locked=true hotkey-overlay-title="Modo Videollamada: Toggle Audio Total" { spawn-sh "clavis-meeting-mode.sh"; }
+    Mod+Shift+A          allow-when-locked=true hotkey-overlay-title="Audio: Alternar PC / Sony TV (HDMI)" { spawn-sh "$HOME/.local/bin/rf-audio-output-toggle"; }
 
     // Example media keys mapping using playerctl.
     // This will work with any MPRIS-enabled media player.
