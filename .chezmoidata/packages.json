@@ -254,6 +254,7 @@
       "ravn-webapps"
     ],
     "aur": [
+      "alma-desktop",
       "android-sdk-cmdline-tools-latest",
       "android-studio-canary",
       "antigravity",
