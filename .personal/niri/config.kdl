@@ -460,11 +460,11 @@ binds {
     Mod+Shift+Slash { show-hotkey-overlay; }
 
     // Suggested binds for running programs: terminal, app launcher, screen locker.
-    Mod+T hotkey-overlay-title="Open a Terminal: kitty" { spawn "kitty"; }
-    Mod+Return hotkey-overlay-title="Open a Terminal: ghostty" { spawn "ghostty"; }
+    Mod+T hotkey-overlay-title="Open a Terminal: ghostty" { spawn "ghostty"; }
+    Mod+Return hotkey-overlay-title="Open a Terminal: kitty" { spawn "kitty"; }
     Mod+Shift+T hotkey-overlay-title="Kitty: Toggle Opacity" { spawn-sh "$HOME/.local/bin/kitty-opacity-toggle"; }
-    Mod+Grave hotkey-overlay-title="Scratchpad Terminal: ghostty" { spawn-sh "clavis-scratch-toggle.sh ghostty"; }
-    Mod+Ctrl+Return hotkey-overlay-title="Tiling Terminal Session: Herdr" { spawn "ghostty" "-e" "herdr"; }
+    Mod+Grave hotkey-overlay-title="Scratchpad Terminal: kitty" { spawn-sh "clavis-scratch-toggle.sh kitty"; }
+    Mod+Ctrl+Return hotkey-overlay-title="Tiling Terminal Session: Herdr" { spawn "kitty" "-e" "herdr"; }
     Mod+D hotkey-overlay-title="Run Application: Orbit Radial Launcher" { spawn-sh "clavis-orbit-launcher.sh"; }
     Mod+E hotkey-overlay-title="Emoji Picker: Fuzzel" { spawn-sh "clavis-emoji-picker.sh"; }
 
@@ -477,7 +477,7 @@ binds {
     Mod+Alt+5 hotkey-overlay-title="Open Media Player: Splayer" { spawn "splayer"; }
     Mod+Alt+6 hotkey-overlay-title="Open Music Player: Mixtapes" { spawn "mixtapes"; }
 
-    Mod+Shift+N hotkey-overlay-title="Open Editor: Neovim" { spawn "ghostty" "-e" "nvim"; }
+    Mod+Shift+N hotkey-overlay-title="Open Editor: Neovim" { spawn "kitty" "-e" "nvim"; }
 
     // Use spawn-sh to run a shell command. Do this if you need pipes, multiple commands, etc.
     // Note: the entire command goes as a single argument. It's passed verbatim to `sh -c`.

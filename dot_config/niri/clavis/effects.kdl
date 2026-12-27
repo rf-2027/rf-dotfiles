@@ -1,7 +1,7 @@
 // Clavis Window Effects: prueba de bajo consumo GPU (doble monitor).
-// - Ventana enfocada: mantiene opacity 0.90 y blur (3 pasadas).
+// - Ventana enfocada (incluidos navegadores): mantiene opacity 0.90 y blur (3 pasadas).
 // - Ventanas sin foco: opacity 1.0 y sin blur (ideal para el Sony TV secundario).
-// - Navegadores y reproductores: opacity 1.0 y sin blur siempre.
+// - Reproductores de video/media: opacity 1.0 y sin blur siempre.
 window-rule {
     opacity 0.9
     background-effect {
@@ -19,9 +19,9 @@ window-rule {
     }
 }
 
-// Opcion 2: navegadores y reproductores de video siempre opacos y sin blur
+// Opcion 2: reproductores de video siempre opacos y sin blur
 window-rule {
-    match app-id=r#"(?i)(google-chrome|chrome|chromium|firefox|zen|brave|edge|mpv|vlc|splayer)"#
+    match app-id=r#"(?i)(mpv|vlc|splayer)"#
     opacity 1.0
     background-effect {
         blur false
