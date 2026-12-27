@@ -32,7 +32,7 @@ backups/**
 # Auto-detect profile based on username or CHEZMOI_PROFILE
 {{- $profile := env "CHEZMOI_PROFILE" -}}
 {{- if not $profile -}}
-{{-   if or (eq .chezmoi.username "niri-upstream") (eq .chezmoi.username "niri-haku") -}}
+{{-   if or (eq .chezmoi.username "niri-upstream") (eq .chezmoi.username "niri-haku") (eq .chezmoi.username "hypr-upstream") -}}
 {{-     $profile = "clavis-upstream" -}}
 {{-   else if hasPrefix "niri" .chezmoi.username -}}
 {{-     $profile = "clavis" -}}
@@ -171,7 +171,6 @@ t3code-telemetry.sh
 .config/gtk-4.0/**
 .config/helix/**
 .config/hunk/**
-.config/hypr/**
 .config/imv/**
 .config/kitty/**
 .config/lazygit/**
@@ -244,11 +243,26 @@ t3code-telemetry.sh
 .config/fish/**
 {{ end }}
 
-# Exclude Omarchy / Hyprland when not in omarchy profile
+# Exclude Omarchy / Hyprland when not in omarchy profile.
+# hypr-upstream usa la sesión Hyprland de Clavis (rama codex/hyprland) y solo
+# necesita su hyprland.lua: el resto de ~/.config/hypr es la capa de Omarchy.
 {{ if ne $profile "omarchy" }}
+{{ if eq .chezmoi.username "hypr-upstream" }}
+.config/hypr/*
+!.config/hypr/hyprland.lua
+{{ else }}
 .config/hypr/**
+{{ end }}
 .config/omarchy/**
 .local/state/omarchy/workspace-layouts/**
+{{ end }}
+
+# hypr-upstream: sin stack niri ni drop-ins de /opt/clavis-upstream
+{{ if eq .chezmoi.username "hypr-upstream" }}
+.config/niri/**
+.config/systemd/user/niri.service.wants/**
+.config/systemd/user/clavis-shell.service.d/**
+.config/xdg-desktop-portal/niri-portals.conf
 {{ end }}
 
 # Statusline de Grok, skills-sync, repos-sync y kaku-board: todas las secciones, excepto guest y sandbox

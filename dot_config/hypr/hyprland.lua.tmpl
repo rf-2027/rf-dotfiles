@@ -1,3 +1,6 @@
+{{- if eq .chezmoi.username "hypr-upstream" -}}
+{{ include ".upstream/hypr/hyprland.lua" }}
+{{- else -}}
 -- Learn how to configure Hyprland: https://wiki.hypr.land/Configuring/Start/
 
 -- Omarchy's bootstrap keeps path setup out of this user config.
@@ -31,3 +34,4 @@ hl.env("XCURSOR_THEME", "MacTahoe-dark-cursors")
 hl.env("XCURSOR_SIZE", "24")
 
 require("hypr.herald-os")  -- herald-os
+{{ end -}}

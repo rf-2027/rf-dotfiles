@@ -2,4 +2,6 @@
 {{ include ".upstream/environment.d/10-clavis-upstream.conf" }}
 {{- else if eq .chezmoi.username "niri-haku" -}}
 {{ (include ".upstream/environment.d/10-clavis-upstream.conf") | replace "/opt/clavis-upstream" "/opt/clavis-haku" }}
+{{- else if eq .chezmoi.username "hypr-upstream" -}}
+{{ (include ".upstream/environment.d/10-clavis-upstream.conf") | replace "/opt/clavis-upstream" "/opt/clavis-hyprland" }}
 {{- end -}}
