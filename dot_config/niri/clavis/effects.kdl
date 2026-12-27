@@ -1,10 +1,7 @@
-// Clavis Window Effects: estilo Nyxuri (blur global).
-// Activo: 0.90 enfocada / 0.85 sin foco, saturation 2.
-//
-// Alternativas para revisitar si no te adaptás:
-//   - Alta legibilidad (checkpoint): opacity 0.98 / 0.92, saturation 1.8,
-//     media players a 1.0. Perfil completo en effects_high_opacity.kdl.
-//   - Intermedia: opacity 0.95 / 0.88, saturation 1.8.
+// Clavis Window Effects: prueba de bajo consumo GPU (doble monitor).
+// - Ventana enfocada: mantiene opacity 0.90 y blur (3 pasadas).
+// - Ventanas sin foco: opacity 1.0 y sin blur (ideal para el Sony TV secundario).
+// - Navegadores y reproductores: opacity 1.0 y sin blur siempre.
 window-rule {
     opacity 0.9
     background-effect {
@@ -13,16 +10,23 @@ window-rule {
     }
 }
 
+// Opcion 1: sin blur ni transparencia en ventanas sin foco
 window-rule {
     match is-focused=false
-    opacity 0.85
+    opacity 1.0
+    background-effect {
+        blur false
+    }
 }
 
-// Media players a opacidad completa (variante de alta legibilidad):
-// window-rule {
-//     match app-id=r"(?i)(mpv|splayer)"
-//     opacity 1.0
-// }
+// Opcion 2: navegadores y reproductores de video siempre opacos y sin blur
+window-rule {
+    match app-id=r#"(?i)(google-chrome|chrome|chromium|firefox|zen|brave|edge|mpv|vlc|splayer)"#
+    opacity 1.0
+    background-effect {
+        blur false
+    }
+}
 
 blur {
     passes 3
