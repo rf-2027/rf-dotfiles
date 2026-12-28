@@ -244,6 +244,7 @@
     ],
     "personal": [
       "grok-bot",
+      "grok-cli",
       "herdr",
       "kaku-board",
       "kaku-herdr",
