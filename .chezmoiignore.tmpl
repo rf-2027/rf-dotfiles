@@ -259,12 +259,30 @@ t3code-telemetry.sh
 .local/state/omarchy/workspace-layouts/**
 {{ end }}
 
-# hypr-upstream: sin stack niri ni drop-ins de /opt/clavis-upstream
+# hypr-upstream: sesión Hyprland + Clavis (codex/hyprland) lo más vainilla posible.
+# Sin stack niri, sin overrides personales de Clavis (solo config.json con wallpaper),
+# sin shell/prompt/herramientas personales ni drop-ins de /opt/clavis-upstream.
 {{ if eq .chezmoi.username "hypr-upstream" }}
+.bashrc
+.npmrc
+.config/starship.toml
 .config/niri/**
+.config/clavis/dock.json
+.config/clavis/shortcut-map.json
+.config/clavis/ui-preferences.json
+.config/clavis/matugen/**
+.config/environment.d/10-clavis-classic.conf
+.config/environment.d/15-npm-prefix.conf
+.config/environment.d/25-gh-git-config.conf
 .config/systemd/user/niri.service.wants/**
 .config/systemd/user/clavis-shell.service.d/**
-.config/xdg-desktop-portal/niri-portals.conf
+.config/xdg-desktop-portal/**
+62-browser-launchers.sh
+70-display-manager-sddm.sh
+install-mirasim-cli.sh
+install-pixel-art.sh
+install-skills-sync.sh
+seed-vscode-config.sh
 {{ end }}
 
 # Statusline de Grok, skills-sync, repos-sync y kaku-board: todas las secciones, excepto guest y sandbox

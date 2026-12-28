@@ -1,7 +1,16 @@
 {{- if or (eq .chezmoi.username "niri-upstream") (eq .chezmoi.username "niri-haku") -}}
 {{ include ".upstream/clavis/config.json" }}
 {{- else if eq .chezmoi.username "hypr-upstream" -}}
-{{ (include ".upstream/clavis/config.json") | replace "/home/niri-upstream" .chezmoi.homeDir }}
+{
+  "wallpaper": {
+    {{- if stat "/z/wallpaper-collection" }}
+    "folder": "/z/wallpaper-collection",
+    {{- else }}
+    "folder": "/usr/share/backgrounds",
+    {{- end }}
+    "path": "/usr/share/backgrounds/wallhaven-rq6yqm.jpg"
+  }
+}
 {{- else -}}
 {
   "wallpaper": {
