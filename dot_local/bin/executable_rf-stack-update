@@ -3,7 +3,8 @@
 #   agy            mise: antigravity-cli
 #   opencode       mise; lo instala si falta
 #   claude         mise: claude o claude-code (solo si ya está)
-#   cursor-bin, antigravity, grok-bot, zcode, monocode-git   pacman
+#   cursor-bin, antigravity, grok-bot, zcode                 pacman
+#   monocode-bin                            pacman si está en un repo, si no AUR
 #   t3code-bin, hermes-agent-bin                             pacman (si ya están)
 #   dsh-desktop-linux      GitHub Releases (pacman -U; si ya está)
 #   rf-omaview                                          pacman ([omarchy-personal])
@@ -145,15 +146,32 @@ ensure_pkg() {
     upgrade_pkg "$pkg"
     return 0
   fi
-  if "${sudo_cmd[@]}" pacman -S --noconfirm --needed "$pkg"; then
+  if pacman -Si "$pkg" >/dev/null 2>&1; then
+    if "${sudo_cmd[@]}" pacman -S --noconfirm --needed "$pkg"; then
+      after="$(pkg_ver "$pkg")"
+      if [[ -n "$after" ]]; then
+        note_update "$pkg" "ausente" "$after"
+      else
+        note_fail "$pkg" "pacman -S no lo dejó instalado"
+      fi
+    else
+      note_fail "$pkg" "pacman -S falló"
+    fi
+    return 0
+  fi
+  if ! command -v yay >/dev/null 2>&1; then
+    note_fail "$pkg" "no está en los repos y yay no está"
+    return 0
+  fi
+  if yay -S --noconfirm --needed --answerclean None --answerdiff None --answeredit None "$pkg"; then
     after="$(pkg_ver "$pkg")"
     if [[ -n "$after" ]]; then
       note_update "$pkg" "ausente" "$after"
     else
-      note_fail "$pkg" "pacman -S no lo dejó instalado"
+      note_fail "$pkg" "yay -S no lo dejó instalado"
     fi
   else
-    note_fail "$pkg" "pacman -S falló"
+    note_fail "$pkg" "yay -S falló"
   fi
 }
 
@@ -672,7 +690,7 @@ rf_stack_update_main() {
     upgrade_pkg t3code-bin
     upgrade_pkg hermes-agent-bin
     upgrade_pkg antigravity-ide
-    ensure_pkg monocode-git
+    ensure_pkg monocode-bin
     upgrade_pkg rf-omaview
   fi
 

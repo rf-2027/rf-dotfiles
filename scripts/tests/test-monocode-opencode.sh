@@ -97,4 +97,20 @@ assert_contains "$out" "ya estaba" "el mirrorlist no se reescribe"
 count="$(grep -c '^\[linuxmobile\]' "$tmp/pacman.conf")"
 assert_eq "1" "$count" "sigue una sola sección"
 
+PACKAGES_JSON="$REPO_ROOT/.chezmoidata/packages.json"
+if jq -e '.packages.aur | index("monocode-bin") != null' "$PACKAGES_JSON" >/dev/null; then
+  PASS_COUNT=$((PASS_COUNT + 1))
+  printf '  [PASS] %s\n' "monocode-bin en packages.aur"
+else
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+  printf '  [FAIL] %s\n' "monocode-bin en packages.aur" >&2
+fi
+if jq -e '.packages.personal | index("monocode-git") == null and (.packages.official | index("monocode-git") == null) and (.packages.aur | index("monocode-git") == null)' "$PACKAGES_JSON" >/dev/null; then
+  PASS_COUNT=$((PASS_COUNT + 1))
+  printf '  [PASS] %s\n' "monocode-git no está en el manifiesto"
+else
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+  printf '  [FAIL] %s\n' "monocode-git no está en el manifiesto" >&2
+fi
+
 finish
