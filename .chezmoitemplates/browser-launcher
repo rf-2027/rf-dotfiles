@@ -4,7 +4,8 @@
 {{- if eq $root.chezmoi.username "niri-classic" -}}{{- $perfil = "niri-classic" -}}{{- end -}}
 {{- $entradas := index $root.browser_launchers $perfil "entries" -}}
 {{- $e := and $entradas (index $entradas $id) -}}
-{{- $path := printf "/usr/share/applications/%s" $id -}}
+{{- $src := index . "src" -}}
+{{- $path := default (printf "/usr/share/applications/%s" $id) $src -}}
 {{- if and $e (stat $path) -}}
 {{-   $orig := output "cat" $path -}}
 {{-   $from := $e.original -}}
@@ -12,6 +13,29 @@
 {{-   $out := replace $from $to $orig -}}
 {{-   if eq $out $orig -}}
 {{-     fail (printf "browser-launcher: %s no contiene %q" $id $from) -}}
+{{-   end -}}
+{{- /* xdg-settings set default-web-browser reescribe MimeType si faltan about y unknown. */ -}}
+{{-   $extras := list "x-scheme-handler/about" "x-scheme-handler/unknown" -}}
+{{-   $mimeLine := regexFind `(?m)^MimeType=.*$` $out -}}
+{{-   if $mimeLine -}}
+{{-     $value := trimPrefix "MimeType=" $mimeLine -}}
+{{-     $suffix := "" -}}
+{{-     range $extras -}}
+{{-       $m := . -}}
+{{-       $has := or (hasPrefix $value (printf "%s;" $m)) (contains (printf ";%s;" $m) $value) (hasSuffix $value (printf ";%s;" $m)) (hasSuffix $value (printf ";%s" $m)) (eq $value $m) -}}
+{{-       if not $has -}}
+{{-         $suffix = printf "%s%s;" $suffix $m -}}
+{{-       end -}}
+{{-     end -}}
+{{-     if $suffix -}}
+{{-       $newValue := $value -}}
+{{-       if and (ne $value "") (not (hasSuffix $value ";")) -}}
+{{-         $newValue = printf "%s;" $value -}}
+{{-       end -}}
+{{-       $out = replace $mimeLine (printf "MimeType=%s%s" $newValue $suffix) $out -}}
+{{-     end -}}
+{{-   else -}}
+{{-     $out = printf "%s\nMimeType=%s;" (trimSuffix "\n" $out) (join ";" $extras) -}}
 {{-   end -}}
 {{-   $out | trimSuffix "\n" -}}
 {{- end -}}
