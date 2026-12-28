@@ -170,5 +170,26 @@ render_hook "$GROK_HOOK" "$h" "$h/hook.sh"
 check "grok ausente: termina con 0" bash "$h/hook.sh"
 check "grok ausente: crea config.toml con la sección" grep -F -q '[ui.status_line]' "$h/.grok/config.toml"
 
+# --- GROK: conserva el canal unificado ----------------------------------------
+h="$(fresh_home grok-unified)"
+mkdir -p "$h/.grok"
+cat > "$h/.grok/config.toml" << 'EOF'
+[cli]
+channel = "unified"
+installer = "internal"
+
+[cli.channels.unified]
+binary = "agent-host"
+
+[ui]
+permission_mode = "always-approve"
+EOF
+chmod 600 "$h/.grok/config.toml"
+render_hook "$GROK_HOOK" "$h" "$h/hook.sh"
+check "grok unificado: termina con 0" bash "$h/hook.sh"
+check "grok unificado: conserva channel" grep -Fq 'channel = "unified"' "$h/.grok/config.toml"
+check "grok unificado: conserva [cli.channels.unified]" grep -Fq '[cli.channels.unified]' "$h/.grok/config.toml"
+check "grok unificado: deja el statusline" grep -Fq 'command = "~/.grok/statusline.sh"' "$h/.grok/config.toml"
+
 printf '\n%d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

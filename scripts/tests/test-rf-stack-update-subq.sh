@@ -27,7 +27,10 @@ check "rf-stack-update sin rutas /home/<user>" \
 check "cabecera documenta pine, mira, takt, imbue-studio e infinitary" \
   grep -Fq 'pine, mira, takt, imbue-studio, infinitary   haku-subq-setup/bin/update-*.sh' "$STACK"
 check "--help cubre atomic y haku-keys" \
-  grep -Fq "sed -n '2,15p'" "$STACK"
+  grep -Fq "sed -n '2,16p'" "$STACK"
+check "no instala grok-cli por pacman" \
+  [ -z "$(grep -E 'upgrade_pkg grok-cli|ensure_pkg grok-cli' "$STACK" || true)" ]
+check "actualiza grok unificado con grok update" grep -Fq 'grok update' "$STACK"
 check "no toca haku-keys" grep -Fq 'No toca ~/.config/haku-keys/' "$STACK"
 check "upgrade_subq_script pine fuera de pacman" \
   awk '
@@ -576,6 +579,64 @@ check "dsh-desktop fail: sin updated" [ "${#updated[@]}" -eq 0 ]
 check "dsh-desktop fail: no ejecuta pacman -U" [ ! -s "$PACMAN_U_LOG" ]
 check "dsh-desktop fail: versión instalada intacta" \
   [ "$(cat "$PACMAN_VER_DIR/dsh-desktop-linux")" = "0.3.0rc3-1" ]
+
+# --- grok unificado ----------------------------------------------------------
+GROK_HOME="$TMPDIR_TEST/grokhome"
+mkdir -p "$GROK_HOME/.grok/bin" "$GROK_HOME/.local/bin"
+GROK_VER_FILE="$TMPDIR_TEST/grok.ver"
+printf '0.1.0\n' > "$GROK_VER_FILE"
+cat > "$GROK_HOME/.grok/bin/agent-host" << EOF
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "\${1:-}" == "--version" ]]; then
+  echo "grok \$(cat "$GROK_VER_FILE")"
+  exit 0
+fi
+if [[ "\${1:-}" == "update" ]]; then
+  printf '0.2.0\n' > "$GROK_VER_FILE"
+  exit 0
+fi
+exit 1
+EOF
+chmod +x "$GROK_HOME/.grok/bin/agent-host"
+ln -sfn agent-host "$GROK_HOME/.grok/bin/grok"
+ln -sfn "$GROK_HOME/.grok/bin/grok" "$GROK_HOME/.local/bin/grok"
+
+run_grok_to() {
+  local dest=$1
+  updated=()
+  failed=()
+  HOME="$GROK_HOME" upgrade_grok_unified >"$dest" 2>&1
+}
+
+run_grok_to "$TMPDIR_TEST/out-grok-up"
+check "grok update: 0.1.0 → 0.2.0" \
+  grep -qE 'grok[[:space:]]+0\.1\.0 → 0\.2\.0' "$TMPDIR_TEST/out-grok-up"
+check "grok update: anota updated" [ "${#updated[@]}" -eq 1 ]
+check "grok update: sin failed" [ "${#failed[@]}" -eq 0 ]
+
+run_grok_to "$TMPDIR_TEST/out-grok-same"
+check "grok same: 0.2.0" grep -qE 'grok[[:space:]]+0\.2\.0$' "$TMPDIR_TEST/out-grok-same"
+check "grok same: sin updated" [ "${#updated[@]}" -eq 0 ]
+
+cat > "$GROK_HOME/.grok/bin/agent-host" << EOF
+#!/usr/bin/env bash
+if [[ "\${1:-}" == "--version" ]]; then
+  echo "grok 0.2.0"
+  exit 0
+fi
+exit 3
+EOF
+chmod +x "$GROK_HOME/.grok/bin/agent-host"
+run_grok_to "$TMPDIR_TEST/out-grok-fail"
+check "grok fail: note_fail" grep -q 'FALLÓ: grok update salió distinto de 0' "$TMPDIR_TEST/out-grok-fail"
+check "grok fail: failed=grok" [ "${failed[*]:-}" = grok ]
+
+rm -rf "$GROK_HOME/.grok" "$GROK_HOME/.local"
+updated=()
+failed=()
+HOME="$GROK_HOME" upgrade_grok_unified >"$TMPDIR_TEST/out-grok-skip" 2>&1
+check "grok skip: no instalado" grep -qE 'grok[[:space:]]+no instalado' "$TMPDIR_TEST/out-grok-skip"
 
 printf '\n%d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [[ "$FAIL_COUNT" -eq 0 ]]

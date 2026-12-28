@@ -132,6 +132,10 @@ test_wrapper() {
   done
   check "clavis-upstream excluye $relpath" profile_excludes clavis-upstream "$relpath"
   check "chezmoi apply instala $relpath como ejecutable" [ -x "$WORK/dest/$relpath" ]
+  check "clavis no gestiona .local/bin/agent" \
+    [ -z "$(managed_files clavis | grep -Fx '.local/bin/agent' || true)" ]
+  check "clavis no gestiona .local/bin/grok" \
+    [ -z "$(managed_files clavis | grep -Fx '.local/bin/grok' || true)" ]
 
   # --- (c) Binario falso en PATH temporal: flags, args, 0 args, exit code ---
   create_fake_target "$sb/fakebin/$target_bin"
@@ -247,6 +251,8 @@ test_wrapper() {
   check "$wrapper_name en mismo directorio pasa flag(s) y args" \
     args_match "$sb/args.bin" "${expected_flags[@]}" --flag "con espacio"
 }
+
+check "symlink_agent ya no está en la fuente" [ ! -e "$REPO_ROOT/dot_local/bin/symlink_agent" ]
 
 test_wrapper "opencode-auto" "opencode" --auto
 test_wrapper "grok-auto" "grok" --permission-mode bypassPermissions

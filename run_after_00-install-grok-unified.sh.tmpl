@@ -1,0 +1,144 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# run_after_00-install-grok-unified.sh.tmpl
+# En cada apply: desinstala el grok-cli de omarchy (stock grok.com) e instala
+# o repara el canal unificado de Grok Build en ~/.grok y ~/.local/bin.
+# Corre en fase after (00-) antes de configure-agent-mcps / grok-statusline.
+# Excluido en clavis-upstream, guest y sandbox (.chezmoiignore.tmpl).
+# ==============================================================================
+set -euo pipefail
+
+{{- if or (eq .chezmoi.username "guest") (eq .chezmoi.username "sandbox") }}
+echo "==> [chezmoi] CLI unificada de Grok omitida para {{ .chezmoi.username }}."
+exit 0
+{{- else }}
+
+home="{{ .chezmoi.homeDir }}"
+user="{{ .chezmoi.username }}"
+export HOME="$home"
+export PATH="$home/.local/bin:${PATH:-/usr/bin:/bin}"
+
+BIN_DIR="$home/.grok/bin"
+LINK_DIR="$home/.local/bin"
+HOST="$BIN_DIR/agent-host"
+INSTALLER="${GROK_UNIFIED_INSTALL_SH:-https://x.ai/cli/unified/install.sh}"
+
+echo "==> [chezmoi] Verificando CLI unificada de Grok para $user..."
+
+fail_or_warn() {
+  if [[ "${RF_APPLY_FULL:-0}" == 1 ]]; then
+    echo "==> [chezmoi] ERROR: apply completo (make apply*): $1 (código $2)." >&2
+    exit 1
+  fi
+  echo "==> [chezmoi] Aviso: $1 (código $2); omitiendo para no bloquear chezmoi."
+  exit 0
+}
+
+sudo_cmd=()
+if [[ $EUID -eq 0 ]]; then
+  :
+elif sudo -n true 2>/dev/null; then
+  sudo_cmd=(sudo)
+fi
+
+# --- 1. Purge idempotente de grok-cli (omarchy /usr/bin/grok) -----------------
+if command -v pacman >/dev/null 2>&1 && pacman -Qi grok-cli >/dev/null 2>&1; then
+  if [[ $EUID -ne 0 && ${#sudo_cmd[@]} -eq 0 ]]; then
+    if [[ "${RF_APPLY_FULL:-0}" == 1 ]]; then
+      echo "==> [chezmoi] ERROR: apply completo (make apply*): grok-cli sigue instalado y no hay sudo para desinstalarlo." >&2
+      exit 1
+    fi
+    echo "==> [chezmoi] Aviso: grok-cli está instalado y no hay sudo; se continúa con el canal unificado en $LINK_DIR."
+  else
+    echo "==> [chezmoi] Desinstalando grok-cli de omarchy (no debe pisar grok)..."
+    purge_status=0
+    "${sudo_cmd[@]}" pacman -Rns --noconfirm grok-cli || purge_status=$?
+    if [[ "$purge_status" -ne 0 ]]; then
+      fail_or_warn "no se pudo desinstalar grok-cli" "$purge_status"
+    fi
+  fi
+else
+  echo "==> [chezmoi] grok-cli de omarchy no está instalado."
+fi
+
+link_is_ours() {
+  local path="$1" expected="$2"
+  [[ -L "$path" ]] || return 1
+  local current
+  current="$(readlink "$path")"
+  [[ "$current" == "$expected" || "$current" == "$(basename "$expected")" ]]
+}
+
+gork_is_ours_to_link() {
+  local path="$LINK_DIR/gork"
+  if [[ -L "$path" ]]; then
+    local current
+    current="$(readlink "$path")"
+    [[ "$current" == "$BIN_DIR/gork" || "$current" == "$HOST" || "$current" == "gork" || "$current" == "agent-host" ]]
+  else
+    [[ ! -e "$path" ]]
+  fi
+}
+
+repair_unified_links() {
+  [[ -x "$HOST" ]] || return 0
+  mkdir -p "$BIN_DIR" "$LINK_DIR"
+  local name
+  for name in grok agent gork; do
+    ln -sfn agent-host "$BIN_DIR/$name"
+  done
+  ln -sfn "$HOST" "$LINK_DIR/agent-host"
+  for name in grok agent; do
+    ln -sfn "$BIN_DIR/$name" "$LINK_DIR/$name"
+  done
+  if gork_is_ours_to_link; then
+    ln -sfn "$BIN_DIR/gork" "$LINK_DIR/gork"
+  fi
+}
+
+unified_layout_ready() {
+  [[ -x "$HOST" ]] || return 1
+  link_is_ours "$LINK_DIR/grok" "$BIN_DIR/grok" || link_is_ours "$LINK_DIR/grok" "$HOST" || return 1
+  return 0
+}
+
+# --- 2. Instalar el canal unificado si falta el layout ------------------------
+if unified_layout_ready; then
+  echo "==> [chezmoi] CLI unificada de Grok ya está en $HOST."
+else
+  if [[ $EUID -eq 0 ]]; then
+    echo "==> [chezmoi] Omitiendo instalación unificada de Grok: debe correr como el usuario del escritorio, no como root."
+    exit 0
+  fi
+  echo "==> [chezmoi] Instalando CLI unificada de Grok (canal stable)..."
+  status=0
+  if [[ "$INSTALLER" == /* ]]; then
+    GROK_CHANNEL=stable bash "$INSTALLER" || status=$?
+  else
+    if ! command -v curl >/dev/null 2>&1; then
+      fail_or_warn "curl no disponible para instalar la CLI unificada de Grok" 127
+    fi
+    tmp="$(mktemp)"
+    dl_status=0
+    curl -fsSL --retry 2 -o "$tmp" "$INSTALLER" || dl_status=$?
+    if [[ "$dl_status" -ne 0 ]]; then
+      rm -f "$tmp"
+      fail_or_warn "no se pudo descargar $INSTALLER" "$dl_status"
+    fi
+    GROK_CHANNEL=stable bash "$tmp" || status=$?
+    rm -f "$tmp"
+  fi
+  if [[ "$status" -ne 0 ]]; then
+    fail_or_warn "falló el instalador unificado de Grok" "$status"
+  fi
+fi
+
+# --- 3. Reparar ~/.local/bin/{grok,agent,agent-host} (y gork si está libre) ---
+repair_unified_links
+
+if [[ -x "$HOST" && -L "$LINK_DIR/grok" ]]; then
+  echo "==> [chezmoi] grok unificado listo: $LINK_DIR/grok -> $(readlink "$LINK_DIR/grok")"
+else
+  fail_or_warn "la CLI unificada de Grok no quedó en $LINK_DIR/grok" 127
+fi
+{{- end }}
