@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # run_after_kaku-board-data.sh.tmpl
-# Garantiza que la base de datos compartida de KakuBoard (/z/kaku-board/OpenBoard.sqlite)
-# esté instalada tras la instalación de los paquetes `openboard` y `kaku-board`.
+# Garantiza que la base compartida de KakuBoard (/z/kaku-board/OpenBoard.sqlite)
+# tenga datos (proyectos o tareas), no solo bytes de esquema.
 #
 # - Corre en fase `after`, después de `run_onchange_before_01-install-packages.sh.tmpl`
 #   (que instala `openboard`, `kaku-board`, `ravn-git-bare-clone`, `sqlite` y `acl`) y
-#   de `run_onchange_after_install-repos-sync.sh.tmpl` (que configura `safe.directory`
-#   para `/z-home-repos` y dispara `rf-repos-sync`).
-# - Idempotente: si el store SQLite ya existe y no está vacío, sale con 0 sin pisar
-#   cambios locales ni bloquear por procesos `kaku-board` abiertos.
-# - Si el repositorio `robert-flo/kaku-board-data` todavía no existe en
-#   `/z-home-repos/repos/kaku-board-data/main`, lo clona con `ravn-wt clone`.
-# - Ejecuta `make -C <repo> instalar` para reconstruir la DB en modo WAL, permisos
-#   `wheel`/ACLs y verificar `kaku-board projects`.
+#   de `run_onchange_after_install-repos-sync.sh.tmpl` (safe.directory y rf-repos-sync).
+# - «Ya instalada» se decide por conteo de filas (projects>0 o tasks>0), nunca por
+#   tamaño del archivo. Si hay datos: sale 0 y deja el store intacto.
+# - Solo esquema: snapshot en `.snapshots/`, y si ningún proceso la tiene abierta
+#   corre `make instalar`. Si está abierta: notify-send y aborta (exit 1 con
+#   RF_APPLY_FULL=1). Corrupta: snapshot, aviso, exit 1, sin reemplazo.
+# - Elige el checkout fuente por contenido de board.sql (tareas/proyectos), no
+#   por bytes. Clona `rf-2027/kaku-board-data` con ravn-wt si hace falta.
 # ==============================================================================
 set -euo pipefail
 
@@ -22,7 +22,7 @@ exit 0
 {{- else }}
 
 STORE="${KAKU_BOARD_STORE:-/z/kaku-board/OpenBoard.sqlite}"
-REPO_SLUG="${KAKU_BOARD_DATA_REPO:-robert-flo/kaku-board-data}"
+REPO_SLUG="${KAKU_BOARD_DATA_REPO:-rf-2027/kaku-board-data}"
 WORKTREES_HOME="${KAKU_BOARD_WORKTREES_HOME:-/z-home-repos/repos}"
 BARE_HOME_OVERRIDE="${KAKU_BOARD_BARE_HOME:-}"
 REPO_DIR="${KAKU_BOARD_DATA_DIR:-$WORKTREES_HOME/kaku-board-data/main}"
@@ -32,6 +32,15 @@ MAKE_BIN="${KAKU_BOARD_MAKE_BIN:-make}"
 KAKU_BIN="${KAKU_BOARD_BIN:-kaku-board}"
 OPENBOARD_BIN="${KAKU_BOARD_OPENBOARD_BIN:-openboard}"
 SQLITE_BIN="${KAKU_BOARD_SQLITE_BIN:-sqlite3}"
+NOTIFY_BIN="${KAKU_BOARD_NOTIFY:-${RF_KAKU_BOARD_NOTIFY:-notify-send}}"
+SNAPSHOT_DIR="${KAKU_BOARD_SNAPSHOT_DIR:-$(dirname "$STORE")/.snapshots}"
+SNAPSHOT_KEEP="${KAKU_BOARD_SNAPSHOT_KEEP:-30}"
+
+XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+export XDG_RUNTIME_DIR
+if [[ -z "${DBUS_SESSION_BUS_ADDRESS:-}" && -S "$XDG_RUNTIME_DIR/bus" ]]; then
+  export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+fi
 
 fail_or_warn() {
   local msg="$1"
@@ -43,10 +52,199 @@ fail_or_warn() {
   exit 0
 }
 
-# 1. Idempotencia: si la base ya existe y no está vacía, no pisar cambios locales
-if [[ -s "$STORE" ]]; then
-  echo "==> [chezmoi] Base de datos kaku-board ya instalada en $STORE; omitiendo bootstrap."
-  exit 0
+notify_crit() {
+  local title="$1" body="$2"
+  if command -v "$NOTIFY_BIN" >/dev/null 2>&1; then
+    "$NOTIFY_BIN" -a rf-kaku-board-data -u critical "$title" "$body" >/dev/null 2>&1 || true
+  fi
+}
+
+table_count() {
+  local db="$1" table="$2" exists
+  exists="$("$SQLITE_BIN" "$db" "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='$table';" 2>/dev/null || echo 0)"
+  if [[ "$exists" == "1" ]]; then
+    "$SQLITE_BIN" "$db" "SELECT COUNT(*) FROM \"$table\";" 2>/dev/null || echo 0
+  else
+    echo 0
+  fi
+}
+
+inline_board_stats() {
+  local mode="$1" file="$2"
+  local tmp integrity uv projects=0 tasks=0 lanes=0 labels=0
+  tmp="$(mktemp "${TMPDIR:-/tmp}/rf-board-stats.XXXXXX")"
+  if [[ "$mode" == "--store" ]]; then
+    if ! "$SQLITE_BIN" "$file" ".backup '$tmp'" >/dev/null 2>&1; then
+      rm -f "$tmp"
+      printf 'projects=0 tasks=0 lanes=0 labels=0 user_version=0 integrity=error\n'
+      return 2
+    fi
+  else
+    rm -f "$tmp"
+    if ! "$SQLITE_BIN" -bail "$tmp" <"$file" >/dev/null 2>&1; then
+      rm -f "$tmp"
+      printf 'projects=0 tasks=0 lanes=0 labels=0 user_version=0 integrity=error\n'
+      return 2
+    fi
+  fi
+  integrity="$("$SQLITE_BIN" "$tmp" "PRAGMA integrity_check;" 2>/dev/null | head -n 1 || true)"
+  integrity="${integrity// /_}"
+  if [[ "$integrity" != "ok" ]]; then
+    uv="$("$SQLITE_BIN" "$tmp" "PRAGMA user_version;" 2>/dev/null || echo 0)"
+    printf 'projects=0 tasks=0 lanes=0 labels=0 user_version=%s integrity=%s\n' "${uv:-0}" "${integrity:-error}"
+    rm -f "$tmp"
+    return 2
+  fi
+  uv="$("$SQLITE_BIN" "$tmp" "PRAGMA user_version;" 2>/dev/null || echo 0)"
+  projects="$(table_count "$tmp" projects)"
+  tasks="$(table_count "$tmp" tasks)"
+  lanes="$(table_count "$tmp" lanes)"
+  labels="$(table_count "$tmp" labels)"
+  rm -f "$tmp"
+  printf 'projects=%s tasks=%s lanes=%s labels=%s user_version=%s integrity=ok\n' \
+    "$projects" "$tasks" "$lanes" "$labels" "${uv:-0}"
+}
+
+run_board_stats() {
+  local mode="$1" file="$2" helper="" cand
+  for cand in \
+    "${KAKU_BOARD_STATS:-}" \
+    "${RF_KAKU_BOARD_STATS:-}" \
+    "${target_repo_dir:-}/scripts/board-stats.sh" \
+    "$REPO_DIR/scripts/board-stats.sh" \
+    "$FALLBACK_DIR/scripts/board-stats.sh"; do
+    if [[ -n "$cand" && -x "$cand" ]]; then
+      helper="$cand"
+      break
+    fi
+  done
+  if [[ -n "$helper" ]]; then
+    "$helper" "$mode" "$file"
+  else
+    inline_board_stats "$mode" "$file"
+  fi
+}
+
+parse_stat() {
+  local line="$1" key="$2"
+  local val
+  val="$(printf '%s\n' "$line" | sed -n "s/.*${key}=\\([^ ]*\\).*/\\1/p")"
+  printf '%s\n' "${val:-0}"
+}
+
+stats_has_data() {
+  local line="$1"
+  local projects tasks
+  projects="$(parse_stat "$line" projects)"
+  tasks="$(parse_stat "$line" tasks)"
+  [[ "$projects" =~ ^[0-9]+$ ]] || projects=0
+  [[ "$tasks" =~ ^[0-9]+$ ]] || tasks=0
+  (( projects > 0 || tasks > 0 ))
+}
+
+rotate_snapshots() {
+  local dir="$1"
+  local keep="$2"
+  [[ -d "$dir" ]] || return 0
+  mapfile -t snaps < <(find "$dir" -maxdepth 1 -type f -name 'OpenBoard-*.sqlite' -printf '%T@ %p\n' 2>/dev/null | sort -nr | awk '{ $1=""; sub(/^ /,""); print }')
+  local i
+  if (( ${#snaps[@]} > keep )); then
+    for ((i = keep; i < ${#snaps[@]}; i++)); do
+      rm -f "${snaps[i]}"
+    done
+  fi
+}
+
+snapshot_store() {
+  local store="$1"
+  local line="${2:-}"
+  local p=0 t=0 ts dest
+  mkdir -p "$SNAPSHOT_DIR"
+  if [[ -n "$line" ]]; then
+    p="$(parse_stat "$line" projects)"
+    t="$(parse_stat "$line" tasks)"
+  fi
+  ts="$(date +%Y%m%d-%H%M%S)"
+  dest="$SNAPSHOT_DIR/OpenBoard-${ts}-p${p}-t${t}.sqlite"
+  if ! "$SQLITE_BIN" "$store" ".backup '$dest'" >/dev/null 2>&1; then
+    cp -a "$store" "$dest" 2>/dev/null || true
+  fi
+  rotate_snapshots "$SNAPSHOT_DIR" "$SNAPSHOT_KEEP"
+  printf '%s\n' "$dest"
+}
+
+store_is_open() {
+  local store="$1" self=$$ inode fd pid
+  if command -v lsof >/dev/null 2>&1; then
+    if lsof -t -- "$store" "$store-wal" "$store-shm" >/dev/null 2>&1; then
+      return 0
+    fi
+  fi
+  if command -v fuser >/dev/null 2>&1; then
+    if fuser "$store" "$store-wal" "$store-shm" >/dev/null 2>&1; then
+      return 0
+    fi
+  fi
+  inode="$(stat -c '%i' "$store" 2>/dev/null || true)"
+  [[ -n "$inode" ]] || return 1
+  for fd in /proc/[0-9]*/fd/*; do
+    pid="${fd#/proc/}"
+    pid="${pid%%/*}"
+    [[ "$pid" == "$self" ]] && continue
+    if [[ "$(stat -L -c '%i' "$fd" 2>/dev/null || true)" == "$inode" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+dump_has_data() {
+  local dump="$1" line rc=0
+  [[ -f "$dump" ]] || return 1
+  line="$(run_board_stats --dump "$dump")" || rc=$?
+  (( rc == 0 )) || return 1
+  stats_has_data "$line"
+}
+
+resolve_repo_dir() {
+  if [[ -f "$REPO_DIR/Makefile" ]] && dump_has_data "$REPO_DIR/board.sql"; then
+    printf '%s\n' "$REPO_DIR"
+    return 0
+  fi
+  if [[ -n "$FALLBACK_DIR" && -f "$FALLBACK_DIR/Makefile" ]] && dump_has_data "$FALLBACK_DIR/board.sql"; then
+    printf '%s\n' "$FALLBACK_DIR"
+    return 0
+  fi
+  return 1
+}
+
+# 1. Si el store existe, decidir por filas (nunca por -s)
+if [[ -e "$STORE" ]]; then
+  if ! command -v "$SQLITE_BIN" >/dev/null 2>&1; then
+    fail_or_warn "faltan herramientas para kaku-board-data ($SQLITE_BIN). Instala primero sqlite."
+  fi
+  store_line=""
+  store_rc=0
+  store_line="$(run_board_stats --store "$STORE")" || store_rc=$?
+  if (( store_rc == 2 )) || [[ "$(parse_stat "$store_line" integrity)" != "ok" ]]; then
+    snapshot_store "$STORE" "$store_line" >/dev/null || true
+    notify_crit "kaku-board: base dañada" \
+      "La base $STORE está corrupta. No se reemplaza sola; restaurá desde un snapshot o del historial."
+    echo "==> [chezmoi] ERROR: $STORE está corrupta (integrity=$(parse_stat "$store_line" integrity)); no se reemplaza." >&2
+    exit 1
+  fi
+  if stats_has_data "$store_line"; then
+    echo "==> [chezmoi] Base de datos kaku-board ya instalada ($(parse_stat "$store_line" projects) proyectos, $(parse_stat "$store_line" tasks) tareas)."
+    exit 0
+  fi
+  echo "==> [chezmoi] $STORE tiene solo esquema (0 proyectos, 0 tareas); se reemplaza con el volcado con datos."
+  if store_is_open "$STORE"; then
+    snapshot_store "$STORE" "$store_line" >/dev/null || true
+    notify_crit "kaku-board: base abierta" \
+      "La base solo tiene esquema y está abierta. Cerrá OpenBoard/KakuBoard y los agentes y corré chezmoi apply de nuevo."
+    fail_or_warn "cerrá OpenBoard/KakuBoard y los agentes y corré chezmoi apply de nuevo (la base $STORE está abierta y solo tiene esquema)."
+  fi
+  snapshot_store "$STORE" "$store_line" >/dev/null || true
 fi
 
 # 2. Verificar que los paquetes requeridos (openboard, kaku-board, sqlite, make) están instalados
@@ -70,23 +268,11 @@ if [[ ! -w "$check_dir" ]]; then
   fail_or_warn "sin permisos de escritura en $check_dir para crear $STORE."
 fi
 
-# 4. Localizar el worktree de kaku-board-data o clonarlo con ravn-wt si todavía no existe
-resolve_repo_dir() {
-  if [[ -f "$REPO_DIR/Makefile" && -s "$REPO_DIR/board.sql" ]]; then
-    printf '%s\n' "$REPO_DIR"
-    return 0
-  fi
-  if [[ -n "$FALLBACK_DIR" && -f "$FALLBACK_DIR/Makefile" && -s "$FALLBACK_DIR/board.sql" ]]; then
-    printf '%s\n' "$FALLBACK_DIR"
-    return 0
-  fi
-  return 1
-}
-
+# 4. Localizar el worktree de kaku-board-data (board.sql CON datos) o clonarlo
 target_repo_dir=""
 if ! target_repo_dir="$(resolve_repo_dir)"; then
   if ! command -v "$WT_BIN" >/dev/null 2>&1; then
-    fail_or_warn "no existe $REPO_DIR y '$WT_BIN' no está en PATH para clonar $REPO_SLUG."
+    fail_or_warn "no existe un checkout de $REPO_SLUG con board.sql con tareas y '$WT_BIN' no está en PATH para clonar."
   fi
 
   echo "==> [chezmoi] Repositorio kaku-board-data no encontrado; clonando $REPO_SLUG con $WT_BIN..."
@@ -104,7 +290,7 @@ if ! target_repo_dir="$(resolve_repo_dir)"; then
   fi
 
   if ! target_repo_dir="$(resolve_repo_dir)"; then
-    fail_or_warn "tras clonar $REPO_SLUG no se encontró Makefile y board.sql en $REPO_DIR."
+    fail_or_warn "tras clonar $REPO_SLUG no se encontró Makefile y board.sql con tareas en $REPO_DIR."
   fi
 fi
 

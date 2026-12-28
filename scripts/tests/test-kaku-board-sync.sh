@@ -10,7 +10,8 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SYNC_BIN="$REPO_ROOT/dot_local/bin/executable_rf-kaku-board-sync"
-HOOK_TMPL="$REPO_ROOT/run_onchange_after_install-kaku-board-sync.sh.tmpl"
+HOOK_TMPL="$REPO_ROOT/run_onchange_after_kaku-board-sync-install.sh.tmpl"
+MCP_BIN="$REPO_ROOT/dot_local/bin/executable_rf-kaku-board-mcp"
 AGENTS_DOC="$REPO_ROOT/AGENTS.md"
 
 PASS_COUNT=0
@@ -28,7 +29,7 @@ trap 'rm -rf "$WORK"' EXIT
 
 # --- 1. Guardas estáticas y --help --------------------------------------------
 check_no_home_paths() { [[ -f "$SYNC_BIN" ]] && ! grep -Fq '/home/' "$SYNC_BIN"; }
-check_help_long() { "$SYNC_BIN" --help | grep -qi 'rf-kaku-board-sync'; }
+check_help_long() { "$SYNC_BIN" --help | grep -i 'rf-kaku-board-sync' >/dev/null; }
 check_help_short() { "$SYNC_BIN" -h >/dev/null; }
 check_no_forbidden_make() {
   [[ -f "$SYNC_BIN" ]] &&
@@ -36,6 +37,7 @@ check_no_forbidden_make() {
 }
 
 check "executable_rf-kaku-board-sync existe y es ejecutable" [ -x "$SYNC_BIN" ]
+check "slug canónico rf-2027 en rf-kaku-board-sync" grep -Fq 'rf-2027/kaku-board-data' "$SYNC_BIN"
 check "sin rutas /home/<user> codificadas" check_no_home_paths
 check "pasa bash -n" bash -n "$SYNC_BIN"
 if command -v shellcheck >/dev/null 2>&1; then
@@ -121,7 +123,14 @@ setup_case() {
   git_iso -C "$dir/clone" checkout --quiet -b main 2>/dev/null || true
 
   sqlite3 "$dir/store/OpenBoard.sqlite" \
-    "PRAGMA journal_mode=WAL; CREATE TABLE tasks(id INTEGER PRIMARY KEY, title TEXT NOT NULL); INSERT INTO tasks(title) VALUES ('Inicial'); PRAGMA user_version=7;" >/dev/null
+    "PRAGMA journal_mode=WAL;
+     CREATE TABLE projects(id INTEGER PRIMARY KEY, name TEXT);
+     CREATE TABLE tasks(id INTEGER PRIMARY KEY, title TEXT NOT NULL);
+     CREATE TABLE lanes(id INTEGER PRIMARY KEY);
+     CREATE TABLE labels(id INTEGER PRIMARY KEY);
+     INSERT INTO projects(name) VALUES ('P1');
+     INSERT INTO tasks(title) VALUES ('Inicial');
+     PRAGMA user_version=7;" >/dev/null
 
   write_contract_makefile "$dir/clone"
   {
@@ -151,6 +160,7 @@ run_sync() {
     RF_KAKU_BOARD_REPO_URL="$dir/remote.git" \
     RF_KAKU_BOARD_STATE_DIR="$dir/state" \
     RF_KAKU_BOARD_LOCK="$dir/runtime/rf-kaku-board-sync.lock" \
+    RF_KAKU_BOARD_SNAPSHOT_DIR="$dir/snapshots" \
     RF_KAKU_BOARD_NOTIFY="$FAKE_BIN/notify-send" \
     "$@" \
     "$SYNC_BIN"
@@ -459,7 +469,7 @@ cat > "$C_SSH/sshbin/ssh" <<'EOF'
 exit 255
 EOF
 chmod +x "$C_SSH/sshbin/ssh"
-git_iso -C "$C_SSH/clone" remote set-url origin "ssh://git@invalid.example.test/robert-flo/kaku-board-data.git"
+git_iso -C "$C_SSH/clone" remote set-url origin "ssh://git@invalid.example.test/rf-2027/kaku-board-data.git"
 
 rc=0
 timeout 10 env \
@@ -472,9 +482,10 @@ timeout 10 env \
   FAKE_NOTIFY_LOG="$C_SSH/notify.log" \
   RF_KAKU_BOARD_STORE="$C_SSH/store/OpenBoard.sqlite" \
   RF_KAKU_BOARD_SYNC_DIR="$C_SSH/clone" \
-  RF_KAKU_BOARD_REPO_URL="ssh://git@invalid.example.test/robert-flo/kaku-board-data.git" \
+  RF_KAKU_BOARD_REPO_URL="ssh://git@invalid.example.test/rf-2027/kaku-board-data.git" \
   RF_KAKU_BOARD_STATE_DIR="$C_SSH/state" \
   RF_KAKU_BOARD_LOCK="$C_SSH/runtime/rf-kaku-board-sync.lock" \
+  RF_KAKU_BOARD_SNAPSHOT_DIR="$C_SSH/snapshots" \
   RF_KAKU_BOARD_NOTIFY="$FAKE_BIN/notify-send" \
   "$SYNC_BIN" </dev/null >/dev/null 2>&1 || rc=$?
 
@@ -497,6 +508,83 @@ nonotify_err="$(run_sync "$C_NONOTIFY" RF_KAKU_BOARD_NOTIFY="/nonexistent/notify
 check_nonotify_clean() { [[ "$rc" -eq 1 ]] && ! grep -qi 'notify-send' <<<"$nonotify_err"; }
 check "notificador ausente: sale con 1 limpio sin error de notify-send" check_nonotify_clean
 
+# --- 11b. Base vacía: no sube, remoto intacto --------------------------------
+C_EMPTY="$(setup_case empty)"
+sqlite3 "$C_EMPTY/store/OpenBoard.sqlite" "DELETE FROM projects; DELETE FROM tasks;"
+head_before="$(remote_head "$C_EMPTY")"
+rc=0
+empty_sync_out="$(run_sync "$C_EMPTY" 2>&1)" || rc=$?
+check "sync base vacía: sale distinto de 0" [ "$rc" -ne 0 ]
+check "sync base vacía: reporta store-empty" grep -Fq 'store-empty' <<< "$empty_sync_out"
+check "sync base vacía: remote_head igual" [ "$(remote_head "$C_EMPTY")" = "$head_before" ]
+check "sync base vacía: emite notificación" [ "$(notify_count "$C_EMPTY")" -eq 1 ]
+
+# --- 11c. Caída >50% frena; --allow-drop pasa una vez ------------------------
+C_DROP="$(setup_case drop)"
+for i in $(seq 2 10); do
+  sqlite3 "$C_DROP/store/OpenBoard.sqlite" "INSERT INTO tasks(title) VALUES ('T$i');"
+done
+rc=0
+run_sync "$C_DROP" >/dev/null 2>&1 || rc=$?
+check "poblar 10 tareas: sale con 0" [ "$rc" -eq 0 ]
+sqlite3 "$C_DROP/store/OpenBoard.sqlite" "DELETE FROM tasks WHERE id > 4;"
+head_before="$(remote_head "$C_DROP")"
+rc=0
+drop_out="$(run_sync "$C_DROP" 2>&1)" || rc=$?
+check "caída >50%: sale distinto de 0" [ "$rc" -ne 0 ]
+check "caída >50%: reporta large-drop" grep -Fq 'large-drop' <<< "$drop_out"
+check "caída >50%: remote_head igual" [ "$(remote_head "$C_DROP")" = "$head_before" ]
+
+printf 'si\n' | env \
+  HOME="$TEST_HOME" \
+  RF_KAKU_BOARD_STATE_DIR="$C_DROP/state" \
+  "$SYNC_BIN" --allow-drop >/dev/null
+check "--allow-drop: crea archivo de un solo uso" [ -f "$C_DROP/state/allow-drop" ]
+rc=0
+run_sync "$C_DROP" >/dev/null 2>&1 || rc=$?
+check "caída >50% con --allow-drop: sale con 0" [ "$rc" -eq 0 ]
+check "caída >50% con --allow-drop: remote_head cambió" [ "$(remote_head "$C_DROP")" != "$head_before" ]
+check "caída >50% con --allow-drop: borra el archivo de permiso" [ ! -f "$C_DROP/state/allow-drop" ]
+
+# --- 11d. Caída menor al 50%: sube -------------------------------------------
+C_SMALL="$(setup_case smalldrop)"
+for i in $(seq 2 10); do
+  sqlite3 "$C_SMALL/store/OpenBoard.sqlite" "INSERT INTO tasks(title) VALUES ('T$i');"
+done
+rc=0
+run_sync "$C_SMALL" >/dev/null 2>&1 || rc=$?
+check "poblar 10 tareas (caída menor): sale con 0" [ "$rc" -eq 0 ]
+sqlite3 "$C_SMALL/store/OpenBoard.sqlite" "DELETE FROM tasks WHERE id > 8;"
+head_before="$(remote_head "$C_SMALL")"
+rc=0
+run_sync "$C_SMALL" >/dev/null 2>&1 || rc=$?
+check "caída menor: sale con 0" [ "$rc" -eq 0 ]
+check "caída menor: remote_head cambió" [ "$(remote_head "$C_SMALL")" != "$head_before" ]
+
+# --- 11e. origin con slug viejo: aviso ---------------------------------------
+C_SLUG="$(setup_case oldslug)"
+git_iso -C "$C_SLUG/clone" remote set-url origin "git@github.com:robert-flo/kaku-board-data.git"
+rc=0
+slug_out="$(run_sync "$C_SLUG" 2>&1)" || rc=$?
+check "slug viejo: avisa robert-flo" grep -Fq 'robert-flo/kaku-board-data' <<< "$slug_out"
+
+# --- 11f. Wrapper MCP --------------------------------------------------------
+check "wrapper MCP existe y es ejecutable" [ -x "$MCP_BIN" ]
+mcp_dir="$WORK/mcp-wrap"
+mkdir -p "$mcp_dir" "$mcp_dir/bin"
+cat > "$mcp_dir/bin/kaku-board" <<'EOF'
+#!/usr/bin/env bash
+printf 'launched %s\n' "$*" >> "${FAKE_MCP_LOG:?}"
+EOF
+chmod +x "$mcp_dir/bin/kaku-board"
+: > "$mcp_dir/mcp.log"
+mcp_rc=0
+mcp_err="$(PATH="$mcp_dir/bin:$PATH" FAKE_MCP_LOG="$mcp_dir/mcp.log" OPENBOARD_STORE="$mcp_dir/missing.sqlite" KAKU_BOARD_BIN="$mcp_dir/bin/kaku-board" "$MCP_BIN" mcp 2>&1)" || mcp_rc=$?
+mcp_missing_ok() {
+  [[ "$mcp_rc" -ne 0 && ! -e "$mcp_dir/missing.sqlite" && ! -s "$mcp_dir/mcp.log" ]]
+}
+check "wrapper MCP (sync test): store ausente no lanza ni crea archivo" mcp_missing_ok
+
 # --- 12. Hook de chezmoi: guardas estáticas y renderizado ---------------------
 check_hook_no_home() { [[ -f "$HOOK_TMPL" ]] && ! grep -Fq '/home/' "$HOOK_TMPL"; }
 check_hook_hash_trigger() {
@@ -505,7 +593,7 @@ check_hook_hash_trigger() {
     grep -Fq 'sha256sum' "$HOOK_TMPL"
 }
 
-check "hook: run_onchange_after_install-kaku-board-sync.sh.tmpl existe y es ejecutable" [ -x "$HOOK_TMPL" ]
+check "hook: run_onchange_after_kaku-board-sync-install.sh.tmpl existe y es ejecutable" [ -x "$HOOK_TMPL" ]
 check "hook: sin rutas /home/<user> codificadas en plantilla" check_hook_no_home
 check "hook: incluye hash trigger de executable_rf-kaku-board-sync" check_hook_hash_trigger
 
@@ -572,6 +660,11 @@ EOF
   run_hook() {
     local sb="$1"
     shift
+    mkdir -p "$sb/store"
+    if [[ ! -f "$sb/store/OpenBoard.sqlite" ]]; then
+      sqlite3 "$sb/store/OpenBoard.sqlite" \
+        "CREATE TABLE projects(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO projects(name) VALUES ('P');"
+    fi
     env \
       FAKE_SYSTEMCTL_LOG="$sb/systemctl.log" \
       FAKE_LOGINCTL_LOG="$sb/loginctl.log" \
@@ -581,6 +674,7 @@ EOF
       RF_KAKU_BOARD_SYNC_USER="niri" \
       RF_KAKU_BOARD_SYNC_SYSTEMCTL="$HOOK_FAKEBIN/systemctl" \
       RF_KAKU_BOARD_SYNC_LOGINCTL="$HOOK_FAKEBIN/loginctl" \
+      RF_KAKU_BOARD_STORE="$sb/store/OpenBoard.sqlite" \
       "$@" \
       bash "$HOOK_RENDERED"
   }
@@ -702,7 +796,7 @@ EOF
   # Usar PATH sin sudo para verificar el fallback sin privilegios
   NO_SUDO_PATH="$WORK/nosudo-bin"
   mkdir -p "$NO_SUDO_PATH"
-  for bin in bash cat ln mkdir printf dirname; do
+  for bin in bash cat ln mkdir printf dirname rm mktemp sqlite3 date find sed; do
     ln -sfn "$(command -v "$bin")" "$NO_SUDO_PATH/$bin"
   done
 
@@ -713,6 +807,28 @@ EOF
   rc=0
   run_hook "$SB_LINGER_FAIL" PATH="$NO_SUDO_PATH" FAKE_LOGINCTL_ENABLE_RC=1 RF_APPLY_FULL=1 >/dev/null 2>&1 || rc=$?
   check "hook en sandbox (fallo linger, RF_APPLY_FULL=1): falla con rc!=0" [ "$rc" -ne 0 ]
+
+  # 13f. Base vacía: instala unidades pero no activa el timer
+  SB_EMPTY="$WORK/sb-empty"
+  mkdir -p "$SB_EMPTY/home" "$SB_EMPTY/store"
+  : > "$SB_EMPTY/systemctl.log"
+  : > "$SB_EMPTY/loginctl.log"
+  printf 'no\n' > "$SB_EMPTY/linger.state"
+  sqlite3 "$SB_EMPTY/store/OpenBoard.sqlite" \
+    "CREATE TABLE projects(id INTEGER PRIMARY KEY); CREATE TABLE tasks(id INTEGER PRIMARY KEY);"
+  rc=0
+  empty_out="$(run_hook "$SB_EMPTY" 2>&1)" || rc=$?
+  check "instalador con base vacía: sale con 0" [ "$rc" -eq 0 ]
+  check "instalador con base vacía: escribe unidades" \
+    [ -f "$SB_EMPTY/home/.config/systemd/user/rf-kaku-board-sync.timer" ]
+  check "instalador con base vacía: no crea symlink de timers.target.wants" \
+    [ ! -e "$SB_EMPTY/home/.config/systemd/user/timers.target.wants/rf-kaku-board-sync.timer" ]
+  empty_timer_not_enabled() {
+    ! grep -Fq 'enable --now rf-kaku-board-sync.timer' "$SB_EMPTY/systemctl.log"
+  }
+  check "instalador con base vacía: no hace enable --now" empty_timer_not_enabled
+  check "instalador con base vacía: avisa que queda desactivado" \
+    grep -Fiq 'desactivado' <<< "$empty_out"
 fi
 
 # --- 14. Matriz de perfiles (coincide con kaku-board-data.sh) -----------------
@@ -733,8 +849,9 @@ check_profile_included() {
   files="$(managed_list "$1" "$2" files)"
   scripts="$(managed_list "$1" "$2" scripts)"
   grep -Fxq "kaku-board-data.sh" <<<"$scripts" &&
-    grep -Fxq "install-kaku-board-sync.sh" <<<"$scripts" &&
-    grep -Fxq ".local/bin/rf-kaku-board-sync" <<<"$files"
+    grep -Fxq "kaku-board-sync-install.sh" <<<"$scripts" &&
+    grep -Fxq ".local/bin/rf-kaku-board-sync" <<<"$files" &&
+    grep -Fxq ".local/bin/rf-kaku-board-mcp" <<<"$files"
 }
 
 check_profile_excluded() {
@@ -742,8 +859,9 @@ check_profile_excluded() {
   files="$(managed_list "$1" "$2" files)"
   scripts="$(managed_list "$1" "$2" scripts)"
   ! grep -Fxq "kaku-board-data.sh" <<<"$scripts" &&
-    ! grep -Fxq "install-kaku-board-sync.sh" <<<"$scripts" &&
-    ! grep -Fxq ".local/bin/rf-kaku-board-sync" <<<"$files"
+    ! grep -Fxq "kaku-board-sync-install.sh" <<<"$scripts" &&
+    ! grep -Fxq ".local/bin/rf-kaku-board-sync" <<<"$files" &&
+    ! grep -Fxq ".local/bin/rf-kaku-board-mcp" <<<"$files"
 }
 
 for pair in "clavis:niri" "omarchy:rollo" "nyxuri:nyxuri"; do
@@ -763,8 +881,8 @@ check "AGENTS.md documenta rf-kaku-board-sync" \
   grep -Fq 'rf-kaku-board-sync' "$AGENTS_DOC"
 check "AGENTS.md documenta rf-kaku-board-sync.timer" \
   grep -Fq 'rf-kaku-board-sync.timer' "$AGENTS_DOC"
-check "AGENTS.md documenta run_onchange_after_install-kaku-board-sync.sh.tmpl" \
-  grep -Fq 'run_onchange_after_install-kaku-board-sync.sh.tmpl' "$AGENTS_DOC"
+check "AGENTS.md documenta run_onchange_after_kaku-board-sync-install.sh.tmpl" \
+  grep -Fq 'run_onchange_after_kaku-board-sync-install.sh.tmpl' "$AGENTS_DOC"
 check "AGENTS.md documenta scripts/tests/test-kaku-board-sync.sh" \
   grep -Fq 'scripts/tests/test-kaku-board-sync.sh' "$AGENTS_DOC"
 check "AGENTS.md documenta cómo desactivar el timer" \

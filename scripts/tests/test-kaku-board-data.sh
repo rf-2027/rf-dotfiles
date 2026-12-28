@@ -119,8 +119,12 @@ check "sandbox excluye script kaku-board-data.sh" \
 # Verificar que kaku-board-data.sh corre después de install-repos-sync.sh en after
 line_repos="$(grep -Fn 'install-repos-sync.sh' "$WORK/scripts-clavis.txt" | cut -d: -f1)"
 line_kaku="$(grep -Fn 'kaku-board-data.sh' "$WORK/scripts-clavis.txt" | cut -d: -f1)"
+line_sync="$(grep -Fn 'kaku-board-sync-install.sh' "$WORK/scripts-clavis.txt" | cut -d: -f1)"
 is_after_repos_sync() { [[ -n "$line_repos" && -n "$line_kaku" && "$line_kaku" -gt "$line_repos" ]]; }
+is_before_timer_install() { [[ -n "$line_kaku" && -n "$line_sync" && "$line_kaku" -lt "$line_sync" ]]; }
 check "kaku-board-data.sh corre después de install-repos-sync.sh" is_after_repos_sync
+check "kaku-board-data.sh corre antes de kaku-board-sync-install.sh" is_before_timer_install
+check "slug rf-2027 en el hook de datos" grep -Fq 'rf-2027/kaku-board-data' "$HOOK_TMPL"
 
 # --- Ejecución real en sandbox -------------------------------------------------
 if [ -x "$WORK/hook.sh" ]; then
@@ -147,6 +151,7 @@ instalar:
 	@set -euo pipefail; \
 	printf 'make-instalar STORE=%s SKIP_PERMS=%s\n' "$(STORE)" "$(SKIP_PERMS)" >> "$${FAKE_CALL_LOG}"; \
 	mkdir -p "$$(dirname "$(STORE)")"; \
+	rm -f "$(STORE)" "$(STORE)-wal" "$(STORE)-shm"; \
 	$(SQLITE3) -bail "$(STORE)" < "$(DUMP)"; \
 	$(SQLITE3) "$(STORE)" "PRAGMA journal_mode=WAL;" >/dev/null; \
 	OPENBOARD_STORE="$(STORE)" kaku-board projects >/dev/null
@@ -180,16 +185,26 @@ EOF
   chmod +x "$WORK/bin/kaku-board" "$WORK/bin/openboard" "$WORK/bin/ravn-wt"
 
   TARGET_STORE="$WORK/store/OpenBoard.sqlite"
+  mkdir -p "$WORK/snapshots" "$WORK/notify-bin"
+  cat > "$WORK/notify-bin/notify-send" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${FAKE_NOTIFY_LOG:?}"
+EOF
+  chmod +x "$WORK/notify-bin/notify-send"
+  : > "$WORK/notify.log"
 
   run_hook() {
-    PATH="$WORK/bin:$PATH" \
+    PATH="$WORK/notify-bin:$WORK/bin:$PATH" \
       FAKE_CALL_LOG="$WORK/calls.log" \
       FAKE_TEMPLATE_REPO="$WORK/template-repo" \
       FAKE_WT_FAIL="${FAKE_WT_FAIL:-0}" \
+      FAKE_NOTIFY_LOG="$WORK/notify.log" \
       KAKU_BOARD_STORE="$TARGET_STORE" \
       KAKU_BOARD_WORKTREES_HOME="$WORK/worktrees" \
       KAKU_BOARD_BARE_HOME="$WORK/bare" \
-      KAKU_BOARD_DATA_FALLBACK_DIR="$WORK/nonexistent-fallback" \
+      KAKU_BOARD_DATA_FALLBACK_DIR="${KAKU_BOARD_DATA_FALLBACK_DIR:-$WORK/nonexistent-fallback}" \
+      KAKU_BOARD_SNAPSHOT_DIR="$WORK/snapshots" \
+      KAKU_BOARD_NOTIFY="$WORK/notify-bin/notify-send" \
       KAKU_BOARD_SKIP_PERMS=1 \
       RF_APPLY_FULL="${RF_APPLY_FULL:-0}" \
       bash "$WORK/hook.sh"
@@ -214,29 +229,96 @@ EOF
   check "caso 1: verificó kaku-board projects" \
     grep -Fq "kaku-board projects STORE=$TARGET_STORE" "$WORK/calls.log"
 
-  # 2. Idempotencia: segundo apply no pisa cambios locales ni invoca make/ravn-wt
+  # 2. Idempotencia: store CON datos (filas) no se pisa
   sqlite3 "$TARGET_STORE" "INSERT INTO projects(name) VALUES ('LocalChange');"
   : > "$WORK/calls.log"
   second_out="$(run_hook)"
-  check "caso 2: segundo apply reporta que la DB ya existe" \
-    grep -Fq 'ya instalada' <<< "$second_out"
+  check "caso 2: segundo apply reporta ya instalada con conteo de filas" \
+    grep -Eq 'ya instalada \(2 proyectos, 0 tareas\)' <<< "$second_out"
   check "caso 2: segundo apply no invoca make ni ravn-wt" \
     [ ! -s "$WORK/calls.log" ]
   check "caso 2: cambios locales en SQLite se conservan intactos" \
     [ "$(sqlite3 "$TARGET_STORE" "SELECT count(*) FROM projects WHERE name='LocalChange';")" = "1" ]
 
-  # 3. Repo ausente -> clona con ravn-wt clone robert-flo/kaku-board-data y luego instala
+  # 2b. Solo esquema: no dice «ya instalada»; snapshot y reemplaza
+  sqlite3 "$TARGET_STORE" "DELETE FROM projects;"
+  : > "$WORK/calls.log"
+  schema_out="$(run_hook)"
+  schema_not_installed() { ! grep -Fq 'ya instalada' <<< "$schema_out"; }
+  check "caso esquema: no reporta ya instalada" schema_not_installed
+  check "caso esquema: invocó make instalar para reemplazar" \
+    grep -Fq 'make-instalar' "$WORK/calls.log"
+  check "caso esquema: restauró el proyecto Demo del volcado" \
+    [ "$(sqlite3 "$TARGET_STORE" "SELECT count(*) FROM projects WHERE name='Demo';")" = "1" ]
+  check "caso esquema: dejó snapshot local" \
+    [ -n "$(find "$WORK/snapshots" -name 'OpenBoard-*.sqlite' -print -quit)" ]
+
+  # 2c. Solo esquema y base abierta: no reemplaza, exit 1
+  sqlite3 "$TARGET_STORE" "DELETE FROM projects;"
+  python3 -c 'import sys,time; f=open(sys.argv[1],"r+b"); f.read(1); time.sleep(30)' "$TARGET_STORE" &
+  hold_pid=$!
+  for _ in $(seq 1 50); do
+    if [[ -n "$(find /proc/$hold_pid/fd -lname "$TARGET_STORE" 2>/dev/null)" ]]; then
+      break
+    fi
+    sleep 0.05
+  done
+  : > "$WORK/calls.log"
+  : > "$WORK/notify.log"
+  open_rc=0
+  open_out="$(RF_APPLY_FULL=1 run_hook 2>&1)" || open_rc=$?
+  kill "$hold_pid" 2>/dev/null || true
+  wait "$hold_pid" 2>/dev/null || true
+  check "caso abierta: sale con 1" [ "$open_rc" -eq 1 ]
+  check "caso abierta: no invoca make instalar" [ ! -s "$WORK/calls.log" ]
+  check "caso abierta: pide cerrar OpenBoard/KakuBoard" \
+    grep -Fiq 'cerrá OpenBoard/KakuBoard' <<< "$open_out"
+  check "caso abierta: emite notify-send" [ -s "$WORK/notify.log" ]
+  check "caso abierta: conserva 0 proyectos" \
+    [ "$(sqlite3 "$TARGET_STORE" "SELECT count(*) FROM projects;")" = "0" ]
+
+  # 2d. Corrupta: snapshot, exit 1, no reemplaza
+  printf 'esto no es sqlite\n' > "$TARGET_STORE"
+  : > "$WORK/calls.log"
+  corrupt_rc=0
+  corrupt_out="$(run_hook 2>&1)" || corrupt_rc=$?
+  check "caso corrupta: sale con 1" [ "$corrupt_rc" -eq 1 ]
+  check "caso corrupta: no invoca make" [ ! -s "$WORK/calls.log" ]
+  check "caso corrupta: menciona corrupta" grep -Fiq 'corrupta' <<< "$corrupt_out"
+
+  # 2e. Fuente por contenido: el worktree tiene board.sql vacío y el fallback tiene tareas
+  rm -f "$TARGET_STORE"
+  mkdir -p "$WORK/fallback-data" "$WORK/worktrees/kaku-board-data/main"
+  sqlite3 "$WORK/empty.sqlite" \
+    "CREATE TABLE projects(id INTEGER PRIMARY KEY, name TEXT); CREATE TABLE tasks(id INTEGER PRIMARY KEY, title TEXT); PRAGMA user_version=3;" >/dev/null
+  {
+    sqlite3 "$WORK/empty.sqlite" ".dump"
+    printf 'PRAGMA user_version=3;\n'
+  } > "$WORK/worktrees/kaku-board-data/main/board.sql"
+  cp "$WORK/template-repo/Makefile" "$WORK/worktrees/kaku-board-data/main/"
+  cp "$WORK/template-repo/Makefile" "$WORK/template-repo/board.sql" "$WORK/fallback-data/"
+  : > "$WORK/calls.log"
+  if KAKU_BOARD_DATA_FALLBACK_DIR="$WORK/fallback-data" run_hook >/dev/null; then
+    pass "caso fuente: elige el dump con tareas del fallback"
+  else
+    fail "caso fuente: elige el dump con tareas del fallback"
+  fi
+  check "caso fuente: instaló el proyecto Demo (del fallback)" \
+    [ "$(sqlite3 "$TARGET_STORE" "SELECT count(*) FROM projects WHERE name='Demo';")" = "1" ]
+
+  # 3. Repo ausente -> clona con ravn-wt clone rf-2027/kaku-board-data y luego instala
   rm -rf "$WORK/store" "$WORK/worktrees/kaku-board-data"
+  mkdir -p "$WORK/store"
   : > "$WORK/calls.log"
   if run_hook >/dev/null; then
     pass "caso 3: clona con ravn-wt e instala DB cuando el repo no existe"
   else
     fail "caso 3: clona con ravn-wt e instala DB cuando el repo no existe"
   fi
-  check "caso 3: invocó ravn-wt clone robert-flo/kaku-board-data" \
+  check "caso 3: invocó ravn-wt clone rf-2027/kaku-board-data" \
     grep -Fq 'ravn-wt clone' "$WORK/calls.log"
-  check "caso 3: pasó robert-flo/kaku-board-data a ravn-wt" \
-    grep -Fq 'robert-flo/kaku-board-data' "$WORK/calls.log"
+  check "caso 3: pasó rf-2027/kaku-board-data a ravn-wt" \
+    grep -Fq 'rf-2027/kaku-board-data' "$WORK/calls.log"
   check "caso 3: creó OpenBoard.sqlite tras clonar" [ -s "$TARGET_STORE" ]
 
   # 4. Paquetes faltantes (sin openboard / kaku-board)
@@ -270,6 +352,55 @@ EOF
     pass "caso 5: fallo de ravn-wt clone (RF_APPLY_FULL=1) falla"
   fi
 fi
+
+# --- Wrapper MCP ---------------------------------------------------------------
+MCP_BIN="$REPO_ROOT/dot_local/bin/executable_rf-kaku-board-mcp"
+check "wrapper rf-kaku-board-mcp existe y es ejecutable" [ -x "$MCP_BIN" ]
+check "wrapper rf-kaku-board-mcp sin /home/<user>" \
+  [ -z "$(grep -F '/home/' "$MCP_BIN" || true)" ]
+check "wrapper rf-kaku-board-mcp pasa bash -n" bash -n "$MCP_BIN"
+
+mcp_store="$WORK/mcp-store/OpenBoard.sqlite"
+mkdir -p "$WORK/mcp-store" "$WORK/mcp-bin"
+cat > "$WORK/mcp-bin/kaku-board" <<'EOF'
+#!/usr/bin/env bash
+printf 'kaku-board-mcp %s\n' "$*" >> "${FAKE_MCP_LOG:?}"
+echo started
+EOF
+chmod +x "$WORK/mcp-bin/kaku-board"
+: > "$WORK/mcp.log"
+
+mcp_run() {
+  PATH="$WORK/mcp-bin:$PATH" \
+    FAKE_MCP_LOG="$WORK/mcp.log" \
+    OPENBOARD_STORE="$mcp_store" \
+    KAKU_BOARD_BIN="$WORK/mcp-bin/kaku-board" \
+    "$MCP_BIN" "$@"
+}
+
+rm -f "$mcp_store"
+: > "$WORK/mcp.log"
+mcp_rc=0
+mcp_err="$(mcp_run mcp 2>&1 >/dev/null)" || mcp_rc=$?
+check "wrapper MCP store ausente: exit != 0" [ "$mcp_rc" -ne 0 ]
+check "wrapper MCP store ausente: no crea el archivo" [ ! -e "$mcp_store" ]
+check "wrapper MCP store ausente: no lanza kaku-board" [ ! -s "$WORK/mcp.log" ]
+check "wrapper MCP store ausente: stderr claro" grep -Fq 'no existe' <<< "$mcp_err"
+
+sqlite3 "$mcp_store" "CREATE TABLE projects(id INTEGER PRIMARY KEY); CREATE TABLE tasks(id INTEGER PRIMARY KEY);"
+: > "$WORK/mcp.log"
+mcp_rc=0
+mcp_err="$(mcp_run mcp 2>&1 >/dev/null)" || mcp_rc=$?
+check "wrapper MCP solo esquema: exit != 0" [ "$mcp_rc" -ne 0 ]
+check "wrapper MCP solo esquema: no lanza kaku-board" [ ! -s "$WORK/mcp.log" ]
+check "wrapper MCP solo esquema: stderr menciona esquema" grep -Fiq 'esquema' <<< "$mcp_err"
+
+sqlite3 "$mcp_store" "INSERT INTO tasks DEFAULT VALUES;"
+: > "$WORK/mcp.log"
+mcp_rc=0
+mcp_run mcp >/dev/null || mcp_rc=$?
+check "wrapper MCP con datos: exit 0" [ "$mcp_rc" -eq 0 ]
+check "wrapper MCP con datos: exec kaku-board mcp" grep -Fq 'kaku-board-mcp mcp' "$WORK/mcp.log"
 
 # --- Documentación en AGENTS.md ------------------------------------------------
 check "AGENTS.md documenta run_after_kaku-board-data.sh.tmpl" \

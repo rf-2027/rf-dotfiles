@@ -1,27 +1,42 @@
 #!/usr/bin/env bash
 # Sincroniza el tablero local de KakuBoard hacia kaku-board-data con guardas.
-# Uso: rf-kaku-board-sync [-h|--help]
+# Uso: rf-kaku-board-sync [-h|--help] [--allow-drop]
 #
 # Guardas en orden:
+#   0. Base con datos: schema-only / 0 tareas no se sube (store-empty).
 #   1. Lock exclusivo (flock -n): si ya hay una corrida, sale 0 sin ruido.
 #   2. Clon limpio: recupera un HEAD suelto sin commits propios; frena ante
 #      rebase/merge/stash o cambios sin commitear.
 #   3. Remoto: hace fast-forward si origin va adelante; frena solo si divergió.
-#   4. Integridad y cambios: verifica PRAGMA integrity_check y compara volcado canónico.
+#      Avisa si origin apunta al slug viejo robert-flo/kaku-board-data.
+#   4. Snapshot .backup, medir snapshot y HEAD:board.sql: vacío-sobre-datos y
+#      caída de tareas >50% (salvo permiso de un solo uso --allow-drop).
+#      El volcado a make subir sale del snapshot, no de la base en vivo.
 #   5. Delega la subida a `make subir` (nunca corre bajar ni sync).
 set -euo pipefail
 
 if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
-  sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+  cat <<'EOF'
+
+Opciones:
+  --allow-drop   Permiso de un solo uso (2 h) para subir una caída de tareas >50%.
+                 Pide confirmación, escribe un archivo en el directorio de estado
+                 y se borra al usarse.
+  -h, --help     Muestra esta ayuda.
+EOF
   exit 0
 fi
 
 STORE="${RF_KAKU_BOARD_STORE:-${OPENBOARD_STORE:-/z/kaku-board/OpenBoard.sqlite}}"
 CLONE_DIR="${RF_KAKU_BOARD_SYNC_DIR:-/z/kaku-board-sync}"
-REPO_URL="${RF_KAKU_BOARD_REPO_URL:-git@github.com:robert-flo/kaku-board-data.git}"
+REPO_URL="${RF_KAKU_BOARD_REPO_URL:-git@github.com:rf-2027/kaku-board-data.git}"
 DUMP_NAME="board.sql"
 MAKE_BIN="${RF_KAKU_BOARD_MAKE:-make}"
 NOTIFY_BIN="${RF_KAKU_BOARD_NOTIFY:-notify-send}"
+SQLITE_BIN="${RF_KAKU_BOARD_SQLITE:-sqlite3}"
+SNAPSHOT_DIR="${RF_KAKU_BOARD_SNAPSHOT_DIR:-$(dirname "$STORE")/.snapshots}"
+SNAPSHOT_KEEP="${RF_KAKU_BOARD_SNAPSHOT_KEEP:-30}"
 XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 export XDG_RUNTIME_DIR
 if [[ -z "${DBUS_SESSION_BUS_ADDRESS:-}" && -S "$XDG_RUNTIME_DIR/bus" ]]; then
@@ -30,6 +45,147 @@ fi
 LOCK_FILE="${RF_KAKU_BOARD_LOCK:-$XDG_RUNTIME_DIR/rf-kaku-board-sync.lock}"
 STATE_DIR="${RF_KAKU_BOARD_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/rf-kaku-board-sync}"
 ALERT_FILE="$STATE_DIR/last-alert"
+ALLOW_DROP_FILE="$STATE_DIR/allow-drop"
+OLD_SLUG="robert-flo/kaku-board-data"
+
+table_count() {
+  local db="$1" table="$2" exists
+  exists="$("$SQLITE_BIN" "$db" "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='$table';" 2>/dev/null || echo 0)"
+  if [[ "$exists" == "1" ]]; then
+    "$SQLITE_BIN" "$db" "SELECT COUNT(*) FROM \"$table\";" 2>/dev/null || echo 0
+  else
+    echo 0
+  fi
+}
+
+inline_board_stats() {
+  local mode="$1" file="$2"
+  local tmp integrity uv projects=0 tasks=0 lanes=0 labels=0
+  tmp="$(mktemp "${TMPDIR:-/tmp}/rf-board-stats.XXXXXX")"
+  if [[ "$mode" == "--store" ]]; then
+    if ! "$SQLITE_BIN" "$file" ".backup '$tmp'" >/dev/null 2>&1; then
+      rm -f "$tmp"
+      printf 'projects=0 tasks=0 lanes=0 labels=0 user_version=0 integrity=error\n'
+      return 2
+    fi
+  else
+    rm -f "$tmp"
+    if ! "$SQLITE_BIN" -bail "$tmp" <"$file" >/dev/null 2>&1; then
+      rm -f "$tmp"
+      printf 'projects=0 tasks=0 lanes=0 labels=0 user_version=0 integrity=error\n'
+      return 2
+    fi
+  fi
+  integrity="$("$SQLITE_BIN" "$tmp" "PRAGMA integrity_check;" 2>/dev/null | head -n 1 || true)"
+  integrity="${integrity// /_}"
+  if [[ "$integrity" != "ok" ]]; then
+    uv="$("$SQLITE_BIN" "$tmp" "PRAGMA user_version;" 2>/dev/null || echo 0)"
+    printf 'projects=0 tasks=0 lanes=0 labels=0 user_version=%s integrity=%s\n' "${uv:-0}" "${integrity:-error}"
+    rm -f "$tmp"
+    return 2
+  fi
+  uv="$("$SQLITE_BIN" "$tmp" "PRAGMA user_version;" 2>/dev/null || echo 0)"
+  projects="$(table_count "$tmp" projects)"
+  tasks="$(table_count "$tmp" tasks)"
+  lanes="$(table_count "$tmp" lanes)"
+  labels="$(table_count "$tmp" labels)"
+  rm -f "$tmp"
+  printf 'projects=%s tasks=%s lanes=%s labels=%s user_version=%s integrity=ok\n' \
+    "$projects" "$tasks" "$lanes" "$labels" "${uv:-0}"
+}
+
+run_board_stats() {
+  local mode="$1" file="$2" helper="" cand
+  for cand in \
+    "${RF_KAKU_BOARD_STATS:-}" \
+    "${CLONE_DIR:-}/scripts/board-stats.sh"; do
+    if [[ -n "$cand" && -x "$cand" ]]; then
+      helper="$cand"
+      break
+    fi
+  done
+  if [[ -n "$helper" ]]; then
+    "$helper" "$mode" "$file"
+  else
+    inline_board_stats "$mode" "$file"
+  fi
+}
+
+parse_stat() {
+  local line="$1" key="$2" val
+  val="$(printf '%s\n' "$line" | sed -n "s/.*${key}=\\([^ ]*\\).*/\\1/p")"
+  printf '%s\n' "${val:-0}"
+}
+
+stats_has_data() {
+  local line="$1" projects tasks
+  projects="$(parse_stat "$line" projects)"
+  tasks="$(parse_stat "$line" tasks)"
+  [[ "$projects" =~ ^[0-9]+$ ]] || projects=0
+  [[ "$tasks" =~ ^[0-9]+$ ]] || tasks=0
+  (( projects > 0 || tasks > 0 ))
+}
+
+rotate_snapshots() {
+  local dir="$1" keep="$2"
+  [[ -d "$dir" ]] || return 0
+  mapfile -t snaps < <(find "$dir" -maxdepth 1 -type f -name 'OpenBoard-*.sqlite' -printf '%T@ %p\n' 2>/dev/null | sort -nr | awk '{ $1=""; sub(/^ /,""); print }')
+  local i
+  if (( ${#snaps[@]} > keep )); then
+    for ((i = keep; i < ${#snaps[@]}; i++)); do
+      rm -f "${snaps[i]}"
+    done
+  fi
+}
+
+snapshot_store() {
+  local store="$1" line="${2:-}"
+  local p=0 t=0 ts dest
+  mkdir -p "$SNAPSHOT_DIR"
+  if [[ -n "$line" ]]; then
+    p="$(parse_stat "$line" projects)"
+    t="$(parse_stat "$line" tasks)"
+  fi
+  ts="$(date +%Y%m%d-%H%M%S)"
+  dest="$SNAPSHOT_DIR/OpenBoard-${ts}-p${p}-t${t}.sqlite"
+  if ! "$SQLITE_BIN" "$store" ".backup '$dest'" >/dev/null 2>&1; then
+    cp -a "$store" "$dest" 2>/dev/null || true
+  fi
+  rotate_snapshots "$SNAPSHOT_DIR" "$SNAPSHOT_KEEP"
+  printf '%s\n' "$dest"
+}
+
+grant_allow_drop() {
+  local ans=""
+  mkdir -p "$STATE_DIR"
+  printf 'Esto autoriza UNA subida con caída de tareas de más del 50%% durante 2 horas.\n'
+  printf 'Escribí «si» para confirmar: '
+  read -r ans || true
+  case "$ans" in
+    si|sí|Si|Sí|y|Y|yes|YES) ;;
+    *)
+      printf 'rf-kaku-board-sync: permiso de caída no confirmado\n' >&2
+      exit 1
+      ;;
+  esac
+  printf '%s\n' "$(($(date +%s) + 7200))" >"$ALLOW_DROP_FILE"
+  printf 'rf-kaku-board-sync: permiso --allow-drop guardado (un solo uso, 2 h) en %s\n' "$ALLOW_DROP_FILE"
+  exit 0
+}
+
+consume_allow_drop() {
+  local exp now
+  [[ -f "$ALLOW_DROP_FILE" ]] || return 1
+  exp="$(<"$ALLOW_DROP_FILE")"
+  rm -f "$ALLOW_DROP_FILE"
+  now="$(date +%s)"
+  [[ "$exp" =~ ^[0-9]+$ ]] || return 1
+  (( now <= exp ))
+}
+
+if [[ "${1:-}" == "--allow-drop" ]]; then
+  grant_allow_drop
+fi
 
 # Modo estrictamente no interactivo para git y ssh
 export GIT_TERMINAL_PROMPT=0
@@ -53,7 +209,7 @@ notify_once() {
   fi
   # Solo marcar como notificado si la entrega tuvo éxito (bajo linger puede no haber sesión de escritorio).
   if "$NOTIFY_BIN" -a rf-kaku-board-sync -u critical "$title" "$body"; then
-    printf '%s' "$key" > "$ALERT_FILE"
+    printf '%s' "$key" >"$ALERT_FILE"
   fi
 }
 
@@ -84,6 +240,25 @@ if [[ ! -f "$STORE" ]]; then
     "no existe el archivo de base local: $STORE"
 fi
 
+# Guarda 0: base solo esquema / 0 tareas → no subir
+store_line=""
+store_rc=0
+store_line="$(run_board_stats --store "$STORE")" || store_rc=$?
+if (( store_rc == 2 )) || [[ "$(parse_stat "$store_line" integrity)" != "ok" ]]; then
+  snapshot_store "$STORE" "$store_line" >/dev/null || true
+  fail_alert "db-corrupt" \
+    "kaku-board: base dañada" \
+    "No se pudo medir $STORE (corrupta o ilegible); respaldo abortado sin empujar." \
+    "PRAGMA integrity_check / medición falló en $STORE: $store_line"
+fi
+if ! stats_has_data "$store_line"; then
+  snapshot_store "$STORE" "$store_line" >/dev/null || true
+  fail_alert "store-empty" \
+    "kaku-board: base vacía" \
+    "La base $STORE solo tiene esquema (0 proyectos, 0 tareas). No se sube nada." \
+    "store-empty: $STORE no tiene proyectos ni tareas; no se sube"
+fi
+
 # Crear el clon dedicado automáticamente si aún no existe
 if [[ ! -e "$CLONE_DIR" ]]; then
   mkdir -p "$(dirname "$CLONE_DIR")"
@@ -112,6 +287,15 @@ if ! git_dir="$(git -C "$CLONE_DIR" rev-parse --git-dir 2>/dev/null)"; then
 fi
 if [[ "$git_dir" != /* ]]; then
   git_dir="$CLONE_DIR/$git_dir"
+fi
+
+origin_url="$(git -C "$CLONE_DIR" remote get-url origin 2>/dev/null || true)"
+if [[ "$origin_url" == *"$OLD_SLUG"* ]]; then
+  printf 'rf-kaku-board-sync: aviso: origin apunta al slug viejo %s; el canónico es rf-2027/kaku-board-data (%s)\n' \
+    "$OLD_SLUG" "$origin_url" >&2
+  notify_once "old-slug" \
+    "kaku-board: origin con slug viejo" \
+    "El clon $CLONE_DIR apunta a $OLD_SLUG. Cambiá origin a rf-2027/kaku-board-data."
 fi
 
 for marker in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD; do
@@ -201,21 +385,65 @@ if (( behind > 0 )); then
     "$upstream va $behind commit(s) adelante y el clon $ahead propio(s); conflicto real, no se sube automáticamente"
 fi
 
-# Guarda 4: integridad de SQLite y detección de cambios con volcado canónico
+# Guarda 4: snapshot, medir local vs HEAD:board.sql, volcar desde el snapshot
 integrity=""
-if ! integrity="$(sqlite3 -cmd ".timeout 5000" "$STORE" "PRAGMA integrity_check;" 2>&1)" ||
+if ! integrity="$("$SQLITE_BIN" -cmd ".timeout 5000" "$STORE" "PRAGMA integrity_check;" 2>&1)" ||
    [[ "$integrity" != "ok" ]]; then
+  snapshot_store "$STORE" "$store_line" >/dev/null || true
   fail_alert "db-corrupt" \
     "kaku-board: base dañada" \
     "PRAGMA integrity_check falló en $STORE; respaldo abortado sin empujar." \
     "PRAGMA integrity_check falló en $STORE: $integrity"
 fi
 
+snap_path="$(snapshot_store "$STORE" "$store_line")"
+local_line=""
+local_rc=0
+local_line="$(run_board_stats --store "$snap_path")" || local_rc=$?
+if (( local_rc == 2 )); then
+  fail_alert "db-corrupt" \
+    "kaku-board: base dañada" \
+    "El snapshot de $STORE no se pudo medir." \
+    "snapshot ilegible de $STORE"
+fi
+
+remote_line="projects=0 tasks=0 lanes=0 labels=0 user_version=0 integrity=ok"
+remote_rc=0
+remote_dump="$(mktemp "${TMPDIR:-/tmp}/rf-kaku-board-head.XXXXXX.sql")"
+tmp_dump=""
+trap 'rm -f "$remote_dump" "$tmp_dump"' EXIT
+if git -C "$CLONE_DIR" cat-file -e "HEAD:$DUMP_NAME" 2>/dev/null; then
+  git -C "$CLONE_DIR" show "HEAD:$DUMP_NAME" >"$remote_dump"
+  remote_line="$(run_board_stats --dump "$remote_dump")" || remote_rc=$?
+fi
+
+local_tasks="$(parse_stat "$local_line" tasks)"
+remote_tasks="$(parse_stat "$remote_line" tasks)"
+[[ "$local_tasks" =~ ^[0-9]+$ ]] || local_tasks=0
+[[ "$remote_tasks" =~ ^[0-9]+$ ]] || remote_tasks=0
+
+if stats_has_data "$remote_line" && ! stats_has_data "$local_line"; then
+  fail_alert "store-empty" \
+    "kaku-board: no se pisa el remoto con un tablero vacío" \
+    "El remoto tiene datos y la base local está vacía. Respaldo cancelado." \
+    "remoto con datos y local vacío; no se sube"
+fi
+
+if (( remote_tasks > 0 && local_tasks * 2 < remote_tasks )); then
+  if consume_allow_drop; then
+    printf 'rf-kaku-board-sync: usando permiso --allow-drop (tareas %s → %s)\n' "$remote_tasks" "$local_tasks"
+  else
+    fail_alert "large-drop" \
+      "kaku-board: caída grande de tareas" \
+      "Las tareas pasarían de $remote_tasks a $local_tasks (>50%). Usá rf-kaku-board-sync --allow-drop si es intencional." \
+      "large-drop: tareas $remote_tasks → $local_tasks (más del 50%); abortando"
+  fi
+fi
+
 tmp_dump="$(mktemp "${TMPDIR:-/tmp}/rf-kaku-board-sync.XXXXXX.sql")"
-trap 'rm -f "$tmp_dump"' EXIT
 dump_ok=0
-if sqlite3 -cmd ".timeout 5000" "$STORE" ".dump" >"$tmp_dump" 2>/dev/null &&
-   uv="$(sqlite3 -cmd ".timeout 5000" "$STORE" "PRAGMA user_version;" 2>/dev/null)" &&
+if "$SQLITE_BIN" -cmd ".timeout 5000" "$snap_path" ".dump" >"$tmp_dump" 2>/dev/null &&
+   uv="$("$SQLITE_BIN" -cmd ".timeout 5000" "$snap_path" "PRAGMA user_version;" 2>/dev/null)" &&
    [[ -n "$uv" ]] &&
    printf 'PRAGMA user_version=%s;\n' "$uv" >>"$tmp_dump"; then
   dump_ok=1
@@ -223,8 +451,8 @@ fi
 if [[ "$dump_ok" -ne 1 || ! -s "$tmp_dump" ]] || ! grep -q '^COMMIT;' "$tmp_dump"; then
   fail_alert "dump-failed" \
     "kaku-board: error al volcar la base" \
-    "El volcado de $STORE falló o quedó incompleto." \
-    "no se pudo generar un volcado válido de $STORE"
+    "El volcado del snapshot de $STORE falló o quedó incompleto." \
+    "no se pudo generar un volcado válido del snapshot de $STORE"
 fi
 
 if [[ -f "$CLONE_DIR/$DUMP_NAME" ]] && cmp -s "$CLONE_DIR/$DUMP_NAME" "$tmp_dump"; then
@@ -244,9 +472,9 @@ if [[ -f "$CLONE_DIR/$DUMP_NAME" ]] && cmp -s "$CLONE_DIR/$DUMP_NAME" "$tmp_dump
   exit 0
 fi
 
-# Paso 5: delegar el volcado, commit y push a make subir
+# Paso 5: delegar el volcado, commit y push a make subir (desde el snapshot)
 if ! "$MAKE_BIN" --no-print-directory -C "$CLONE_DIR" subir \
-     "STORE=$STORE" "DUMP=$DUMP_NAME" "SQLITE3=sqlite3" </dev/null; then
+     "STORE=$snap_path" "DUMP=$DUMP_NAME" "SQLITE3=$SQLITE_BIN" </dev/null; then
   fail_alert "subir-failed" \
     "kaku-board: falló el respaldo" \
     "make subir falló en $CLONE_DIR; revisá journalctl." \
