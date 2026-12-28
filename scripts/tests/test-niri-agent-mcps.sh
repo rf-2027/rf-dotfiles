@@ -10,6 +10,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 HOOK="$REPO_ROOT/run_after_configure-agent-mcps.sh.tmpl"
+INSTALL_HOOK="$REPO_ROOT/run_after_00-install-grok-unified.sh.tmpl"
 
 PASS_COUNT=0
 FAIL_COUNT=0
@@ -32,6 +33,12 @@ check "hook agrega el marketplace oficial de Grok" grep -F -q 'xai-org/plugin-ma
 check "hook instala el plugin oficial cloudflare en AGY" grep -F -q 'cloudflare@antigravity-plugins-partners' "$HOOK"
 check "hook declara la CLI de TickTick y cf" \
   bash -c 'grep -Fq "@ticktick/ticktick-cli" "$1" && grep -Fq "ensure_npm_global \"cf\"" "$1"' _ "$HOOK"
+check "hook prefiere ~/.local/bin/grok" grep -F -q 'home/.local/bin/grok' "$HOOK"
+check "install-grok-unified existe" [ -x "$INSTALL_HOOK" ]
+check "install-grok-unified no es run_onchange" \
+  [ -z "$(basename "$INSTALL_HOOK" | grep -F onchange || true)" ]
+check "install-grok-unified ordena antes de configure-agent-mcps" \
+  [ "00-install-grok-unified.sh" '<' "configure-agent-mcps.sh" ]
 
 render_hook() {
   local h="$1" user="$2"

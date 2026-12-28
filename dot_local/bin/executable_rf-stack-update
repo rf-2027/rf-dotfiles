@@ -10,13 +10,14 @@
 #   antigravity-ide                     pacman si está en un repo, si no AUR
 #   pine, mira, takt, imbue-studio, infinitary   haku-subq-setup/bin/update-*.sh
 #   dsh            npm -g @deepseek-ai/dsh (si ya está en ~/.npm-global)
+#   grok           canal unificado (~/.local/bin/grok); grok update
 #   atomic         omitido: sin updater sin keys (make atomic)
 # Uso: rf-stack-update
 # El timer de usuario lo corre cada hora. No toca ~/.config/haku-keys/. Sin cambios y sin fallos, no notifica.
 set -euo pipefail
 
 if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
-  sed -n '2,15p' "$0"
+  sed -n '2,16p' "$0"
   exit 0
 fi
 
@@ -92,6 +93,31 @@ ensure_mise() {
     return 0
   fi
   upgrade_mise "$tool" "$label"
+}
+
+# Canal unificado de Grok Build (no el grok-cli de omarchy).
+upgrade_grok_unified() {
+  local grok_bin="" before after
+  if [[ -x "${HOME}/.local/bin/grok" ]]; then
+    grok_bin="${HOME}/.local/bin/grok"
+  elif [[ -x "${HOME}/.grok/bin/agent-host" ]]; then
+    grok_bin="${HOME}/.grok/bin/agent-host"
+  fi
+  if [[ -z "$grok_bin" || ! -x "${HOME}/.grok/bin/agent-host" ]]; then
+    note_skip grok "no instalado"
+    return 0
+  fi
+  before="$("$grok_bin" --version 2>/dev/null | awk '{print $2; exit}' || true)"
+  if ! "$grok_bin" update; then
+    note_fail grok "grok update salió distinto de 0"
+    return 0
+  fi
+  after="$("$grok_bin" --version 2>/dev/null | awk '{print $2; exit}' || true)"
+  if [[ -n "$after" && "$after" != "$before" ]]; then
+    note_update grok "${before:-ausente}" "$after"
+  else
+    note_same grok "${after:-${before:-ok}}"
+  fi
 }
 
 # Claude Code en mise puede llamarse claude o claude-code. Solo si ya está.
@@ -636,6 +662,7 @@ rf_stack_update_main() {
     --allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs
   skip_atomic
   upgrade_dsh_desktop
+  upgrade_grok_unified
 
   if refresh_pacman; then
     upgrade_pkg cursor-bin

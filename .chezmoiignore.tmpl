@@ -99,6 +99,7 @@ Idalia
 Uploads-Gracie
 Vaughan
 00-ipv4-prefer.sh
+00-install-grok-unified.sh
 00-linuxmobile-repo.sh
 00-xdg-trash.sh
 01-install-packages.sh
@@ -289,6 +290,7 @@ seed-vscode-config.sh
 {{ if or (eq .chezmoi.username "guest") (eq .chezmoi.username "sandbox") }}
 .config/systemd/user/clavis-shell.service.wants/dropbox.service
 .config/systemd/user/dropbox.service.d/**
+00-install-grok-unified.sh
 00-xdg-trash.sh
 .grok/statusline.sh
 .config/ravn-wt/**
