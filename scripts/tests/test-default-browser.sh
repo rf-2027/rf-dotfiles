@@ -14,6 +14,8 @@
 #   exportan BROWSER=google-chrome-stable; clavis-upstream queda limpio.
 # - Matriz de los 4 perfiles (clavis, omarchy, nyxuri, clavis-upstream).
 # - AGENTS.md documenta el bloque.
+# El overlay ~/.local/share/applications/google-chrome.desktop (etiquetas +
+# MimeType about/unknown para xdg-settings) se cubre en test-browser-launchers.sh.
 # ==============================================================================
 set -euo pipefail
 
