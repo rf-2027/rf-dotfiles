@@ -6,6 +6,7 @@
 # No hace enable --now si la base no tiene proyectos ni tareas.
 # Funciona tanto con bus systemd --user activo como en modo headless (sudo -u <user> -H).
 # rf-kaku-board-sync hash: {{ include "dot_local/bin/executable_rf-kaku-board-sync" | sha256sum }}
+# rf-kaku-board-stats hash: {{ include "dot_local/bin/executable_rf-kaku-board-stats" | sha256sum }}
 set -euo pipefail
 
 {{- if or (eq .chezmoi.username "guest") (eq .chezmoi.username "sandbox") }}
@@ -21,6 +22,7 @@ SYSTEMCTL_BIN="${RF_KAKU_BOARD_SYNC_SYSTEMCTL:-systemctl}"
 LOGINCTL_BIN="${RF_KAKU_BOARD_SYNC_LOGINCTL:-loginctl}"
 STORE="${RF_KAKU_BOARD_STORE:-${OPENBOARD_STORE:-/z/kaku-board/OpenBoard.sqlite}}"
 SQLITE_BIN="${RF_KAKU_BOARD_SQLITE:-sqlite3}"
+STATS_BIN="${RF_KAKU_BOARD_STATS:-$TARGET_HOME/.local/bin/rf-kaku-board-stats}"
 
 if [[ "$CURRENT_USER" != "$OWNER_USER" ]]; then
   echo "==> [chezmoi] El timer rf-kaku-board-sync está reservado para el usuario dueño ($OWNER_USER); omitido para $CURRENT_USER."
@@ -72,23 +74,15 @@ ensure_linger() {
 }
 
 store_has_data() {
-  local store="$1" tmp projects=0 tasks=0 exists
+  local store="$1" helper="$STATS_BIN" line projects=0 tasks=0
   [[ -f "$store" ]] || return 1
-  command -v "$SQLITE_BIN" >/dev/null 2>&1 || return 1
-  tmp="$(mktemp "${TMPDIR:-/tmp}/rf-board-stats.XXXXXX")"
-  if ! "$SQLITE_BIN" "$store" ".backup '$tmp'" >/dev/null 2>&1; then
-    rm -f "$tmp"
-    return 1
+  if [[ ! -x "$helper" ]]; then
+    helper="$(command -v rf-kaku-board-stats 2>/dev/null || true)"
   fi
-  exists="$("$SQLITE_BIN" "$tmp" "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='projects';" 2>/dev/null || echo 0)"
-  if [[ "$exists" == "1" ]]; then
-    projects="$("$SQLITE_BIN" "$tmp" "SELECT COUNT(*) FROM projects;" 2>/dev/null || echo 0)"
-  fi
-  exists="$("$SQLITE_BIN" "$tmp" "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='tasks';" 2>/dev/null || echo 0)"
-  if [[ "$exists" == "1" ]]; then
-    tasks="$("$SQLITE_BIN" "$tmp" "SELECT COUNT(*) FROM tasks;" 2>/dev/null || echo 0)"
-  fi
-  rm -f "$tmp"
+  [[ -n "$helper" && -x "$helper" ]] || return 1
+  line="$(SQLITE3="$SQLITE_BIN" "$helper" --store "$store" 2>/dev/null)" || return 1
+  projects="$(printf '%s\n' "$line" | sed -n 's/.*projects=\([^ ]*\).*/\1/p')"
+  tasks="$(printf '%s\n' "$line" | sed -n 's/.*tasks=\([^ ]*\).*/\1/p')"
   [[ "$projects" =~ ^[0-9]+$ ]] || projects=0
   [[ "$tasks" =~ ^[0-9]+$ ]] || tasks=0
   (( projects > 0 || tasks > 0 ))

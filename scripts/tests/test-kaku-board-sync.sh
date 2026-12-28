@@ -9,7 +9,10 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=lib/kaku-board-fixture.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/kaku-board-fixture.sh"
 SYNC_BIN="$REPO_ROOT/dot_local/bin/executable_rf-kaku-board-sync"
+STATS_BIN="$REPO_ROOT/dot_local/bin/executable_rf-kaku-board-stats"
 HOOK_TMPL="$REPO_ROOT/run_onchange_after_kaku-board-sync-install.sh.tmpl"
 MCP_BIN="$REPO_ROOT/dot_local/bin/executable_rf-kaku-board-mcp"
 AGENTS_DOC="$REPO_ROOT/AGENTS.md"
@@ -37,6 +40,9 @@ check_no_forbidden_make() {
 }
 
 check "executable_rf-kaku-board-sync existe y es ejecutable" [ -x "$SYNC_BIN" ]
+check "rf-kaku-board-stats existe y es ejecutable" [ -x "$STATS_BIN" ]
+check "sync pasa ALLOW_DROP y SNAPSHOT_DIR a make subir" \
+  bash -c 'grep -Fq "ALLOW_DROP=1" "$1" && grep -Fq "SNAPSHOT_DIR=\$SNAPSHOT_DIR" "$1"' _ "$SYNC_BIN"
 check "slug canónico rf-2027 en rf-kaku-board-sync" grep -Fq 'rf-2027/kaku-board-data' "$SYNC_BIN"
 check "sin rutas /home/<user> codificadas" check_no_home_paths
 check "pasa bash -n" bash -n "$SYNC_BIN"
@@ -73,40 +79,8 @@ printf '%s\n' "$*" >> "${FAKE_NOTIFY_LOG:?}"
 EOF
 chmod +x "$FAKE_BIN/notify-send"
 
-# Makefile compatible con el contrato real `subir` de kaku-board-data
 write_contract_makefile() {
-  local dest="$1"
-  cat > "$dest/Makefile" <<'EOF'
-SHELL := /usr/bin/env bash
-STORE   ?= /z/kaku-board/OpenBoard.sqlite
-DUMP    ?= board.sql
-SQLITE3 ?= sqlite3
-
-DUMP_STORE = ( $(SQLITE3) -cmd ".timeout 5000" "$(STORE)" ".dump" && \
-	printf 'PRAGMA user_version=%s;\n' "$$($(SQLITE3) -cmd ".timeout 5000" "$(STORE)" "PRAGMA user_version;")" )
-
-.PHONY: subir diff bajar sync
-subir:
-	@set -euo pipefail; \
-	if [ ! -f "$(STORE)" ]; then printf "ERROR: No existe STORE\n" >&2; exit 1; fi; \
-	integrity="$$($(SQLITE3) -cmd ".timeout 5000" "$(STORE)" "PRAGMA integrity_check;")"; \
-	if [ "$$integrity" != "ok" ]; then printf "ERROR: integrity_check=%s\n" "$$integrity" >&2; exit 1; fi; \
-	uv="$$($(SQLITE3) -cmd ".timeout 5000" "$(STORE)" "PRAGMA user_version;")"; \
-	if [ "$$uv" = "0" ]; then printf "ERROR: user_version=0\n" >&2; exit 1; fi; \
-	tmp="$$(mktemp "$(CURDIR)/.board.sql.XXXXXX.tmp")"; \
-	trap 'rm -f "$$tmp"' EXIT; \
-	$(DUMP_STORE) > "$$tmp"; \
-	if [ ! -s "$$tmp" ] || ! grep -q '^COMMIT;' "$$tmp"; then exit 1; fi; \
-	mv -f "$$tmp" "$(DUMP)"; \
-	if [ -z "$$(git status --porcelain -- "$(DUMP)")" ]; then exit 0; fi; \
-	git add -- "$(DUMP)"; \
-	git commit --quiet -m "sync: actualizar $(DUMP)"; \
-	git push --quiet; \
-	printf "OK: %s actualizado y sincronizado.\n" "$(DUMP)"
-
-diff bajar sync:
-	@printf "ERROR: target prohibido $@ invocado\n" >&2; exit 99
-EOF
+  kaku_write_contract_makefile "$1"
 }
 
 git_iso() {
@@ -122,21 +96,11 @@ setup_case() {
   git_iso clone --quiet "$dir/remote.git" "$dir/clone" 2>/dev/null
   git_iso -C "$dir/clone" checkout --quiet -b main 2>/dev/null || true
 
-  sqlite3 "$dir/store/OpenBoard.sqlite" \
-    "PRAGMA journal_mode=WAL;
-     CREATE TABLE projects(id INTEGER PRIMARY KEY, name TEXT);
-     CREATE TABLE tasks(id INTEGER PRIMARY KEY, title TEXT NOT NULL);
-     CREATE TABLE lanes(id INTEGER PRIMARY KEY);
-     CREATE TABLE labels(id INTEGER PRIMARY KEY);
-     INSERT INTO projects(name) VALUES ('P1');
-     INSERT INTO tasks(title) VALUES ('Inicial');
-     PRAGMA user_version=7;" >/dev/null
+  kaku_init_store "$dir/store/OpenBoard.sqlite" 7
+  kaku_seed_p1 "$dir/store/OpenBoard.sqlite"
 
   write_contract_makefile "$dir/clone"
-  {
-    sqlite3 -cmd ".timeout 5000" "$dir/store/OpenBoard.sqlite" ".dump"
-    printf 'PRAGMA user_version=%s;\n' "$(sqlite3 -cmd ".timeout 5000" "$dir/store/OpenBoard.sqlite" "PRAGMA user_version;")"
-  } > "$dir/clone/board.sql"
+  kaku_dump_sql "$dir/store/OpenBoard.sqlite" "$dir/clone/board.sql"
 
   git_iso -C "$dir/clone" add Makefile board.sql
   git_iso -C "$dir/clone" commit --quiet -m "init board"
@@ -161,6 +125,7 @@ run_sync() {
     RF_KAKU_BOARD_STATE_DIR="$dir/state" \
     RF_KAKU_BOARD_LOCK="$dir/runtime/rf-kaku-board-sync.lock" \
     RF_KAKU_BOARD_SNAPSHOT_DIR="$dir/snapshots" \
+    RF_KAKU_BOARD_STATS="$STATS_BIN" \
     RF_KAKU_BOARD_NOTIFY="$FAKE_BIN/notify-send" \
     "$@" \
     "$SYNC_BIN"
@@ -184,7 +149,7 @@ check "sin cambios: no emite notificación" [ "$(notify_count "$C_NOOP")" -eq 0 
 # --- 3. Con cambios -----------------------------------------------------------
 C_CHANGE="$(setup_case change)"
 head_before="$(remote_head "$C_CHANGE")"
-sqlite3 "$C_CHANGE/store/OpenBoard.sqlite" "INSERT INTO tasks(title) VALUES ('Nueva tarea');"
+kaku_insert_task "$C_CHANGE/store/OpenBoard.sqlite" t2 "Nueva tarea" 2
 rc=0
 run_sync "$C_CHANGE" >/dev/null 2>&1 || rc=$?
 check "con cambios: sale con 0" [ "$rc" -eq 0 ]
@@ -202,7 +167,7 @@ check "store faltante: emite notificación" [ "$(notify_count "$C_NOSTORE")" -eq
 
 # --- 3c. Commit local pendiente de push (tras fallo transitorio previo) -------
 C_STRANDED="$(setup_case stranded)"
-sqlite3 "$C_STRANDED/store/OpenBoard.sqlite" "INSERT INTO tasks(title) VALUES ('Pendiente de push');"
+kaku_insert_task "$C_STRANDED/store/OpenBoard.sqlite" t2 "Pendiente de push" 2
 {
   sqlite3 -cmd ".timeout 5000" "$C_STRANDED/store/OpenBoard.sqlite" ".dump"
   printf 'PRAGMA user_version=%s;\n' "$(sqlite3 -cmd ".timeout 5000" "$C_STRANDED/store/OpenBoard.sqlite" "PRAGMA user_version;")"
@@ -225,7 +190,7 @@ printf '%s\n' '-- cambio remoto' >> "$C_AHEAD/peer/board.sql"
 git_iso -C "$C_AHEAD/peer" add board.sql
 git_iso -C "$C_AHEAD/peer" commit --quiet -m "remote update"
 git_iso -C "$C_AHEAD/peer" push --quiet
-sqlite3 "$C_AHEAD/store/OpenBoard.sqlite" "INSERT INTO tasks(title) VALUES ('Cambio local');"
+kaku_insert_task "$C_AHEAD/store/OpenBoard.sqlite" t2 "Cambio local" 2
 rc=0
 run_sync "$C_AHEAD" >/dev/null 2>&1 || rc=$?
 check "origin adelante sin commits propios: sale con 0 (auto-repara)" [ "$rc" -eq 0 ]
@@ -242,7 +207,7 @@ git_iso -C "$C_DIVERGE/peer" commit --quiet -m "remote update"
 git_iso -C "$C_DIVERGE/peer" push --quiet
 printf '%s\n' '-- commit local propio' >> "$C_DIVERGE/clone/board.sql"
 git_iso -C "$C_DIVERGE/clone" commit -aqm "local update"
-sqlite3 "$C_DIVERGE/store/OpenBoard.sqlite" "INSERT INTO tasks(title) VALUES ('Cambio divergente');"
+kaku_insert_task "$C_DIVERGE/store/OpenBoard.sqlite" t2 "Cambio divergente" 2
 r_head_before="$(remote_head "$C_DIVERGE")"
 c_head_before="$(git_iso -C "$C_DIVERGE/clone" rev-parse HEAD)"
 board_hash_before="$(file_sha "$C_DIVERGE/clone/board.sql")"
@@ -257,7 +222,7 @@ check "divergencia real: emite notificación" [ "$(notify_count "$C_DIVERGE")" -
 # 4c. HEAD suelto sin commits propios: reengancha a main y sube.
 C_DETACHED="$(setup_case detached)"
 git_iso -C "$C_DETACHED/clone" checkout --quiet --detach HEAD
-sqlite3 "$C_DETACHED/store/OpenBoard.sqlite" "INSERT INTO tasks(title) VALUES ('Tras HEAD suelto');"
+kaku_insert_task "$C_DETACHED/store/OpenBoard.sqlite" t2 "Tras HEAD suelto" 2
 rc=0
 run_sync "$C_DETACHED" >/dev/null 2>&1 || rc=$?
 check "HEAD suelto sin commits propios: sale con 0 (auto-repara)" [ "$rc" -eq 0 ]
@@ -272,7 +237,7 @@ C_DETACHED_OWN="$(setup_case detached-own)"
 printf '%s\n' '-- commit propio en detached' >> "$C_DETACHED_OWN/clone/board.sql"
 git_iso -C "$C_DETACHED_OWN/clone" commit -aqm "own detached commit"
 git_iso -C "$C_DETACHED_OWN/clone" checkout --quiet --detach HEAD
-sqlite3 "$C_DETACHED_OWN/store/OpenBoard.sqlite" "INSERT INTO tasks(title) VALUES ('Detached propio');"
+kaku_insert_task "$C_DETACHED_OWN/store/OpenBoard.sqlite" t2 "Detached propio" 2
 r_head_before="$(remote_head "$C_DETACHED_OWN")"
 c_head_before="$(git_iso -C "$C_DETACHED_OWN/clone" rev-parse HEAD)"
 board_hash_before="$(file_sha "$C_DETACHED_OWN/clone/board.sql")"
@@ -290,7 +255,7 @@ check "HEAD suelto con commits propios: emite notificación" [ "$(notify_count "
 # 5a. Rebase en curso
 C_REBASE="$(setup_case rebase)"
 mkdir -p "$C_REBASE/clone/.git/rebase-merge"
-sqlite3 "$C_REBASE/store/OpenBoard.sqlite" "INSERT INTO tasks(title) VALUES ('Con rebase');"
+kaku_insert_task "$C_REBASE/store/OpenBoard.sqlite" t2 "Con rebase" 2
 r_head_before="$(remote_head "$C_REBASE")"
 c_head_before="$(git_iso -C "$C_REBASE/clone" rev-parse HEAD)"
 rc=0
@@ -308,7 +273,7 @@ check "clon a medias (rebase): emite notificación" [ "$(notify_count "$C_REBASE
 C_STASH="$(setup_case stash)"
 printf '%s\n' '-- borrador en stash' >> "$C_STASH/clone/board.sql"
 git_iso -C "$C_STASH/clone" stash push --quiet -m "wip"
-sqlite3 "$C_STASH/store/OpenBoard.sqlite" "INSERT INTO tasks(title) VALUES ('Con stash');"
+kaku_insert_task "$C_STASH/store/OpenBoard.sqlite" t2 "Con stash" 2
 r_head_before="$(remote_head "$C_STASH")"
 rc=0
 run_sync "$C_STASH" >/dev/null 2>&1 || rc=$?
@@ -324,7 +289,7 @@ check "clon a medias (stash): emite notificación" [ "$(notify_count "$C_STASH")
 C_DIRTY="$(setup_case dirty)"
 printf '%s\n' '-- cambio manual sin commitear' >> "$C_DIRTY/clone/board.sql"
 board_hash_before="$(file_sha "$C_DIRTY/clone/board.sql")"
-sqlite3 "$C_DIRTY/store/OpenBoard.sqlite" "INSERT INTO tasks(title) VALUES ('Con dirty');"
+kaku_insert_task "$C_DIRTY/store/OpenBoard.sqlite" t2 "Con dirty" 2
 r_head_before="$(remote_head "$C_DIRTY")"
 rc=0
 run_sync "$C_DIRTY" >/dev/null 2>&1 || rc=$?
@@ -355,7 +320,7 @@ check "base corrupta: emite notificación" [ "$(notify_count "$C_CORRUPT")" -eq 
 
 # --- 7. Clon faltante (auto-clonación) ----------------------------------------
 C_NOCLONE="$(setup_case noclone)"
-sqlite3 "$C_NOCLONE/store/OpenBoard.sqlite" "INSERT INTO tasks(title) VALUES ('Desde clon auto');"
+kaku_insert_task "$C_NOCLONE/store/OpenBoard.sqlite" t2 "Desde clon auto" 2
 r_head_before="$(remote_head "$C_NOCLONE")"
 auto_clone="$C_NOCLONE/nested/auto-clone"
 rc=0
@@ -371,7 +336,7 @@ check "clon faltante: no emite notificación" [ "$(notify_count "$C_NOCLONE")" -
 
 # --- 8. Lock exclusivo (dos corridas simultáneas) -----------------------------
 C_LOCK="$(setup_case lock)"
-sqlite3 "$C_LOCK/store/OpenBoard.sqlite" "INSERT INTO tasks(title) VALUES ('Con lock');"
+kaku_insert_task "$C_LOCK/store/OpenBoard.sqlite" t2 "Con lock" 2
 commits_before="$(remote_count "$C_LOCK")"
 : > "$C_LOCK/make-calls.log"
 
@@ -486,6 +451,7 @@ timeout 10 env \
   RF_KAKU_BOARD_STATE_DIR="$C_SSH/state" \
   RF_KAKU_BOARD_LOCK="$C_SSH/runtime/rf-kaku-board-sync.lock" \
   RF_KAKU_BOARD_SNAPSHOT_DIR="$C_SSH/snapshots" \
+  RF_KAKU_BOARD_STATS="$STATS_BIN" \
   RF_KAKU_BOARD_NOTIFY="$FAKE_BIN/notify-send" \
   "$SYNC_BIN" </dev/null >/dev/null 2>&1 || rc=$?
 
@@ -510,7 +476,7 @@ check "notificador ausente: sale con 1 limpio sin error de notify-send" check_no
 
 # --- 11b. Base vacía: no sube, remoto intacto --------------------------------
 C_EMPTY="$(setup_case empty)"
-sqlite3 "$C_EMPTY/store/OpenBoard.sqlite" "DELETE FROM projects; DELETE FROM tasks;"
+sqlite3 "$C_EMPTY/store/OpenBoard.sqlite" "DELETE FROM project; DELETE FROM task;"
 head_before="$(remote_head "$C_EMPTY")"
 rc=0
 empty_sync_out="$(run_sync "$C_EMPTY" 2>&1)" || rc=$?
@@ -522,12 +488,12 @@ check "sync base vacía: emite notificación" [ "$(notify_count "$C_EMPTY")" -eq
 # --- 11c. Caída >50% frena; --allow-drop pasa una vez ------------------------
 C_DROP="$(setup_case drop)"
 for i in $(seq 2 10); do
-  sqlite3 "$C_DROP/store/OpenBoard.sqlite" "INSERT INTO tasks(title) VALUES ('T$i');"
+  kaku_insert_task "$C_DROP/store/OpenBoard.sqlite" "t$i" "T$i" "$i"
 done
 rc=0
 run_sync "$C_DROP" >/dev/null 2>&1 || rc=$?
 check "poblar 10 tareas: sale con 0" [ "$rc" -eq 0 ]
-sqlite3 "$C_DROP/store/OpenBoard.sqlite" "DELETE FROM tasks WHERE id > 4;"
+sqlite3 "$C_DROP/store/OpenBoard.sqlite" "DELETE FROM task WHERE id NOT IN ('t1','t2','t3','t4');"
 head_before="$(remote_head "$C_DROP")"
 rc=0
 drop_out="$(run_sync "$C_DROP" 2>&1)" || rc=$?
@@ -541,6 +507,11 @@ printf 'si\n' | env \
   "$SYNC_BIN" --allow-drop >/dev/null
 check "--allow-drop: crea archivo de un solo uso" [ -f "$C_DROP/state/allow-drop" ]
 rc=0
+run_sync "$C_DROP" FAKE_SUBIR_FAIL=1 >/dev/null 2>&1 || rc=$?
+check "caída >50% con --allow-drop y make subir fallido: sale distinto de 0" [ "$rc" -ne 0 ]
+check "caída >50% con --allow-drop y make subir fallido: conserva el permiso" [ -f "$C_DROP/state/allow-drop" ]
+check "caída >50% con --allow-drop y make subir fallido: remote_head igual" [ "$(remote_head "$C_DROP")" = "$head_before" ]
+rc=0
 run_sync "$C_DROP" >/dev/null 2>&1 || rc=$?
 check "caída >50% con --allow-drop: sale con 0" [ "$rc" -eq 0 ]
 check "caída >50% con --allow-drop: remote_head cambió" [ "$(remote_head "$C_DROP")" != "$head_before" ]
@@ -549,12 +520,12 @@ check "caída >50% con --allow-drop: borra el archivo de permiso" [ ! -f "$C_DRO
 # --- 11d. Caída menor al 50%: sube -------------------------------------------
 C_SMALL="$(setup_case smalldrop)"
 for i in $(seq 2 10); do
-  sqlite3 "$C_SMALL/store/OpenBoard.sqlite" "INSERT INTO tasks(title) VALUES ('T$i');"
+  kaku_insert_task "$C_SMALL/store/OpenBoard.sqlite" "t$i" "T$i" "$i"
 done
 rc=0
 run_sync "$C_SMALL" >/dev/null 2>&1 || rc=$?
 check "poblar 10 tareas (caída menor): sale con 0" [ "$rc" -eq 0 ]
-sqlite3 "$C_SMALL/store/OpenBoard.sqlite" "DELETE FROM tasks WHERE id > 8;"
+sqlite3 "$C_SMALL/store/OpenBoard.sqlite" "DELETE FROM task WHERE id NOT IN ('t1','t2','t3','t4','t5','t6','t7','t8');"
 head_before="$(remote_head "$C_SMALL")"
 rc=0
 run_sync "$C_SMALL" >/dev/null 2>&1 || rc=$?
@@ -568,6 +539,22 @@ rc=0
 slug_out="$(run_sync "$C_SLUG" 2>&1)" || rc=$?
 check "slug viejo: avisa robert-flo" grep -Fq 'robert-flo/kaku-board-data' <<< "$slug_out"
 
+# --- 11g. Snapshots: SNAPSHOT_DIR, tope 30, sin anidar ------------------------
+C_SNAP="$(setup_case snaps)"
+mkdir -p "$C_SNAP/snapshots"
+for i in $(seq 1 29); do
+  printf 'old-%s\n' "$i" > "$C_SNAP/snapshots/OpenBoard-20000101-0000$(printf '%02d' "$i")-p0-t0.sqlite"
+done
+kaku_insert_task "$C_SNAP/store/OpenBoard.sqlite" t2 "SnapTask" 2
+rc=0
+run_sync "$C_SNAP" >/dev/null 2>&1 || rc=$?
+check "snapshots: sync sale con 0" [ "$rc" -eq 0 ]
+check "snapshots: no crea .snapshots/.snapshots" [ ! -d "$C_SNAP/snapshots/.snapshots" ]
+snap_count="$(find "$C_SNAP/snapshots" -maxdepth 1 -type f \( -name 'OpenBoard-*.sqlite' -o -name 'OpenBoard-*.sqlite.zst' \) | wc -l | tr -d ' ')"
+check "snapshots: total en .snapshots/ no supera 30" [ "$snap_count" -le 30 ]
+snap_make="$(find "$C_SNAP/snapshots" -maxdepth 1 -name 'OpenBoard-make-*.sqlite' -print -quit || true)"
+check "snapshots: el Makefile replica escribió en SNAPSHOT_DIR (OpenBoard-make-*)" [ -n "$snap_make" ]
+
 # --- 11f. Wrapper MCP --------------------------------------------------------
 check "wrapper MCP existe y es ejecutable" [ -x "$MCP_BIN" ]
 mcp_dir="$WORK/mcp-wrap"
@@ -579,7 +566,7 @@ EOF
 chmod +x "$mcp_dir/bin/kaku-board"
 : > "$mcp_dir/mcp.log"
 mcp_rc=0
-mcp_err="$(PATH="$mcp_dir/bin:$PATH" FAKE_MCP_LOG="$mcp_dir/mcp.log" OPENBOARD_STORE="$mcp_dir/missing.sqlite" KAKU_BOARD_BIN="$mcp_dir/bin/kaku-board" "$MCP_BIN" mcp 2>&1)" || mcp_rc=$?
+mcp_err="$(PATH="$mcp_dir/bin:$PATH" FAKE_MCP_LOG="$mcp_dir/mcp.log" OPENBOARD_STORE="$mcp_dir/missing.sqlite" KAKU_BOARD_BIN="$mcp_dir/bin/kaku-board" RF_KAKU_BOARD_STATS="$STATS_BIN" "$MCP_BIN" mcp 2>&1)" || mcp_rc=$?
 mcp_missing_ok() {
   [[ "$mcp_rc" -ne 0 && ! -e "$mcp_dir/missing.sqlite" && ! -s "$mcp_dir/mcp.log" ]]
 }
@@ -590,6 +577,7 @@ check_hook_no_home() { [[ -f "$HOOK_TMPL" ]] && ! grep -Fq '/home/' "$HOOK_TMPL"
 check_hook_hash_trigger() {
   [[ -f "$HOOK_TMPL" ]] &&
     grep -Fq 'dot_local/bin/executable_rf-kaku-board-sync' "$HOOK_TMPL" &&
+    grep -Fq 'dot_local/bin/executable_rf-kaku-board-stats' "$HOOK_TMPL" &&
     grep -Fq 'sha256sum' "$HOOK_TMPL"
 }
 
@@ -662,8 +650,8 @@ EOF
     shift
     mkdir -p "$sb/store"
     if [[ ! -f "$sb/store/OpenBoard.sqlite" ]]; then
-      sqlite3 "$sb/store/OpenBoard.sqlite" \
-        "CREATE TABLE projects(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO projects(name) VALUES ('P');"
+      kaku_init_store "$sb/store/OpenBoard.sqlite" 7
+      kaku_seed_p1 "$sb/store/OpenBoard.sqlite"
     fi
     env \
       FAKE_SYSTEMCTL_LOG="$sb/systemctl.log" \
@@ -675,6 +663,7 @@ EOF
       RF_KAKU_BOARD_SYNC_SYSTEMCTL="$HOOK_FAKEBIN/systemctl" \
       RF_KAKU_BOARD_SYNC_LOGINCTL="$HOOK_FAKEBIN/loginctl" \
       RF_KAKU_BOARD_STORE="$sb/store/OpenBoard.sqlite" \
+      RF_KAKU_BOARD_STATS="$STATS_BIN" \
       "$@" \
       bash "$HOOK_RENDERED"
   }
@@ -814,8 +803,7 @@ EOF
   : > "$SB_EMPTY/systemctl.log"
   : > "$SB_EMPTY/loginctl.log"
   printf 'no\n' > "$SB_EMPTY/linger.state"
-  sqlite3 "$SB_EMPTY/store/OpenBoard.sqlite" \
-    "CREATE TABLE projects(id INTEGER PRIMARY KEY); CREATE TABLE tasks(id INTEGER PRIMARY KEY);"
+  kaku_init_store "$SB_EMPTY/store/OpenBoard.sqlite" 7
   rc=0
   empty_out="$(run_hook "$SB_EMPTY" 2>&1)" || rc=$?
   check "instalador con base vacía: sale con 0" [ "$rc" -eq 0 ]
@@ -851,7 +839,8 @@ check_profile_included() {
   grep -Fxq "kaku-board-data.sh" <<<"$scripts" &&
     grep -Fxq "kaku-board-sync-install.sh" <<<"$scripts" &&
     grep -Fxq ".local/bin/rf-kaku-board-sync" <<<"$files" &&
-    grep -Fxq ".local/bin/rf-kaku-board-mcp" <<<"$files"
+    grep -Fxq ".local/bin/rf-kaku-board-mcp" <<<"$files" &&
+    grep -Fxq ".local/bin/rf-kaku-board-stats" <<<"$files"
 }
 
 check_profile_excluded() {
@@ -861,7 +850,8 @@ check_profile_excluded() {
   ! grep -Fxq "kaku-board-data.sh" <<<"$scripts" &&
     ! grep -Fxq "kaku-board-sync-install.sh" <<<"$scripts" &&
     ! grep -Fxq ".local/bin/rf-kaku-board-sync" <<<"$files" &&
-    ! grep -Fxq ".local/bin/rf-kaku-board-mcp" <<<"$files"
+    ! grep -Fxq ".local/bin/rf-kaku-board-mcp" <<<"$files" &&
+    ! grep -Fxq ".local/bin/rf-kaku-board-stats" <<<"$files"
 }
 
 for pair in "clavis:niri" "omarchy:rollo" "nyxuri:nyxuri"; do
@@ -877,6 +867,8 @@ for pair in "clavis-upstream:niri-upstream" "clavis:guest" "clavis:sandbox" "oma
 done
 
 # --- 15. Documentación en AGENTS.md -------------------------------------------
+check "AGENTS.md documenta rf-kaku-board-stats" \
+  grep -Fq 'rf-kaku-board-stats' "$AGENTS_DOC"
 check "AGENTS.md documenta rf-kaku-board-sync" \
   grep -Fq 'rf-kaku-board-sync' "$AGENTS_DOC"
 check "AGENTS.md documenta rf-kaku-board-sync.timer" \

@@ -59,69 +59,31 @@ notify_crit() {
   fi
 }
 
-table_count() {
-  local db="$1" table="$2" exists
-  exists="$("$SQLITE_BIN" "$db" "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='$table';" 2>/dev/null || echo 0)"
-  if [[ "$exists" == "1" ]]; then
-    "$SQLITE_BIN" "$db" "SELECT COUNT(*) FROM \"$table\";" 2>/dev/null || echo 0
-  else
-    echo 0
-  fi
-}
-
-inline_board_stats() {
-  local mode="$1" file="$2"
-  local tmp integrity uv projects=0 tasks=0 lanes=0 labels=0
-  tmp="$(mktemp "${TMPDIR:-/tmp}/rf-board-stats.XXXXXX")"
-  if [[ "$mode" == "--store" ]]; then
-    if ! "$SQLITE_BIN" "$file" ".backup '$tmp'" >/dev/null 2>&1; then
-      rm -f "$tmp"
-      printf 'projects=0 tasks=0 lanes=0 labels=0 user_version=0 integrity=error\n'
-      return 2
-    fi
-  else
-    rm -f "$tmp"
-    if ! "$SQLITE_BIN" -bail "$tmp" <"$file" >/dev/null 2>&1; then
-      rm -f "$tmp"
-      printf 'projects=0 tasks=0 lanes=0 labels=0 user_version=0 integrity=error\n'
-      return 2
-    fi
-  fi
-  integrity="$("$SQLITE_BIN" "$tmp" "PRAGMA integrity_check;" 2>/dev/null | head -n 1 || true)"
-  integrity="${integrity// /_}"
-  if [[ "$integrity" != "ok" ]]; then
-    uv="$("$SQLITE_BIN" "$tmp" "PRAGMA user_version;" 2>/dev/null || echo 0)"
-    printf 'projects=0 tasks=0 lanes=0 labels=0 user_version=%s integrity=%s\n' "${uv:-0}" "${integrity:-error}"
-    rm -f "$tmp"
-    return 2
-  fi
-  uv="$("$SQLITE_BIN" "$tmp" "PRAGMA user_version;" 2>/dev/null || echo 0)"
-  projects="$(table_count "$tmp" projects)"
-  tasks="$(table_count "$tmp" tasks)"
-  lanes="$(table_count "$tmp" lanes)"
-  labels="$(table_count "$tmp" labels)"
-  rm -f "$tmp"
-  printf 'projects=%s tasks=%s lanes=%s labels=%s user_version=%s integrity=ok\n' \
-    "$projects" "$tasks" "$lanes" "$labels" "${uv:-0}"
-}
-
-run_board_stats() {
-  local mode="$1" file="$2" helper="" cand
+resolve_board_stats() {
+  local cand
   for cand in \
     "${KAKU_BOARD_STATS:-}" \
     "${RF_KAKU_BOARD_STATS:-}" \
     "${target_repo_dir:-}/scripts/board-stats.sh" \
     "$REPO_DIR/scripts/board-stats.sh" \
-    "$FALLBACK_DIR/scripts/board-stats.sh"; do
+    "$FALLBACK_DIR/scripts/board-stats.sh" \
+    "${HOME}/.local/bin/rf-kaku-board-stats" \
+    "$(command -v rf-kaku-board-stats 2>/dev/null || true)"; do
     if [[ -n "$cand" && -x "$cand" ]]; then
-      helper="$cand"
-      break
+      printf '%s' "$cand"
+      return 0
     fi
   done
-  if [[ -n "$helper" ]]; then
-    "$helper" "$mode" "$file"
+  return 1
+}
+
+run_board_stats() {
+  local helper
+  if helper="$(resolve_board_stats)"; then
+    SQLITE3="$SQLITE_BIN" "$helper" "$@"
   else
-    inline_board_stats "$mode" "$file"
+    printf 'projects=0 tasks=0 lanes=0 labels=0 user_version=0 integrity=error\n'
+    return 2
   fi
 }
 
