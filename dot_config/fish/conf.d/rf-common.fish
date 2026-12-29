@@ -44,6 +44,7 @@ end
 
 # 3. Aliases (Craftzdog + estación)
 alias agy="$HOME/.local/bin/agy"
+alias droid="$HOME/.local/bin/droid-auto"
 alias claude-yolo="claude --dangerously-skip-permissions"
 alias pn pnpm
 alias cz chezmoi
