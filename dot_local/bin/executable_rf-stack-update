@@ -9,7 +9,7 @@
 #   dsh-desktop-linux      GitHub Releases (pacman -U; si ya está)
 #   rf-omaview                                          pacman ([omarchy-personal])
 #   antigravity-ide                     pacman si está en un repo, si no AUR
-#   pine, mira, takt, imbue-studio, infinitary   haku-subq-setup/bin/update-*.sh
+#   pine, mira, imbue-studio, infinitary   haku-subq-setup/bin/update-*.sh
 #   dsh            npm -g @deepseek-ai/dsh (si ya está en ~/.npm-global)
 #   grok           canal unificado (~/.local/bin/grok); grok update
 #   atomic         omitido: sin updater sin keys (make atomic)
@@ -367,10 +367,6 @@ mira_ver() {
   fi
 }
 
-takt_ver() {
-  cli_ver takt --version
-}
-
 imbue_studio_ver() {
   local link target base
   link="${RF_IMBUE_STUDIO_APPIMAGE_LINK:-/z/appimages/imbue-studio/ImbueStudio.AppImage}"
@@ -397,7 +393,7 @@ infinitary_ver() {
   pkg_ver infinitary
 }
 
-# version_fn es el nombre de una función (pine_ver, mira_ver, takt_ver, infinitary_ver).
+# version_fn es el nombre de una función (pine_ver, mira_ver, infinitary_ver).
 upgrade_subq_script() {
   local label=$1 script=$2 version_fn=$3
   local updater before after log out
@@ -673,7 +669,6 @@ rf_stack_update_main() {
   upgrade_claude
   upgrade_subq_script pine update-pine.sh pine_ver
   upgrade_subq_script mira update-mira.sh mira_ver
-  upgrade_subq_script takt update-takt.sh takt_ver
   upgrade_subq_script imbue-studio update-imbue-studio.sh imbue_studio_ver
   upgrade_subq_script infinitary update-infinitary.sh infinitary_ver
   upgrade_npm_global "@deepseek-ai/dsh" dsh \
