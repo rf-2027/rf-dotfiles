@@ -170,6 +170,8 @@ El archivo `.chezmoidata/packages.json` estructura los paquetes en 3 arrays JSON
 2. `"personal"`: Paquetes empaquetados por `pj-omarchy` y servidos por `omarchy-personal-repo` (`herdr`, suite `ravn-*`).
 3. `"aur"`: Paquetes de Arch User Repository (`yay`).
 
+**Prohibido:** `aquamarine-git` y cualquier `hypr*-git` (p. ej. `hyprland-git`). El 26/12 yay los metió en lugar de los de Omarchy y `omarchy-splashd` (pantalla LUKS) se cae con `symbol lookup error`. Los `-git` permitidos hoy son `mpvpaper-git`, `qt6-m3shapes-git` y `rime-ice-git`. Prueba: `scripts/tests/test-packages-no-hypr-git.sh`.
+
 ### Ciclo de Sincronización Automática
 El script de plantilla `run_onchange_before_01-install-packages.sh.tmpl` contiene la directiva:
 ```text
