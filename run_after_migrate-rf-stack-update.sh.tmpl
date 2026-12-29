@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# run_after_migrate-rf-stack-update.sh.tmpl
+# Retira copias heredadas de rf-stack-update del home solo después de verificar
+# que el paquete rf-stack-update (>= 0.1.2) y sus unidades en
+# /usr/lib/systemd/user están instalados. Si no hay copias viejas, termina sin
+# cambios.
+# ==============================================================================
+set -euo pipefail
+
+home="{{ .chezmoi.homeDir }}"
+source_dir="{{ .chezmoi.sourceDir }}"
+config="${RF_STACK_UPDATE_MIGRATION_CONFIG:-$source_dir/.chezmoidata/rf-stack-update-migration.json}"
+script="$source_dir/scripts/migrate-rf-stack-update.sh"
+
+exec "$script" --config "$config" --home "$home"

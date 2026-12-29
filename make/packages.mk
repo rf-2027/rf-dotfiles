@@ -4,6 +4,7 @@
 
 JQ ?= jq
 PACKAGES_FILE ?= $(CURDIR)/.chezmoidata/packages.json
+STACK_UPDATE_BIN ?= /usr/bin/rf-stack-update
 
 .PHONY: help-packages packages-check packages-summary packages-missing stack-update
 
@@ -14,7 +15,7 @@ help-packages: ## Show package manifest targets
 	@printf "  $(GREEN)make packages-check$(NC)       Validate .chezmoidata/packages.json schema & duplicates\n"
 	@printf "  $(GREEN)make packages-summary$(NC)     Show package counts per repository channel\n"
 	@printf "  $(GREEN)make packages-missing$(NC)     List declared packages not installed on this host\n"
-	@printf "  $(GREEN)make stack-update$(NC)        Upgrade agy, opencode, cursor-bin, antigravity, antigravity-ide, grok-bot, zcode, monocode-bin (DRY_RUN=1)\n"
+	@printf "  $(GREEN)make stack-update$(NC)        Run packaged /usr/bin/rf-stack-update (DRY_RUN=1)\n"
 
 packages-check: ## Validate .chezmoidata/packages.json with jq
 ifndef EMBEDDED
@@ -100,14 +101,18 @@ ifndef EMBEDDED
 	@printf "  • validate manifest:    $(BLUE)make packages-check$(NC)\n\n"
 endif
 
-stack-update: ## Upgrade agy, opencode and the desktop stack (cursor-bin, antigravity, antigravity-ide, grok-bot, zcode, monocode-bin)
+stack-update: ## Run packaged rf-stack-update (/usr/bin/rf-stack-update)
 ifndef EMBEDDED
 	@printf "\n"
-	@printf "$(CYAN)⬆ stack-update · agy, opencode, cursor, antigravity, grok-bot, zcode, monocode$(NC)\n"
+	@printf "$(CYAN)⬆ stack-update · $(STACK_UPDATE_BIN)$(NC)\n"
 	@printf "$(CYAN)──────────────────────────────────────────────────────────────────────$(NC)\n"
 endif
 	@set -euo pipefail; \
-	script="$(CURDIR)/dot_local/bin/executable_rf-stack-update"; \
+	script="$(STACK_UPDATE_BIN)"; \
+	if [ ! -x "$$script" ]; then \
+		printf "$(RED)  ✗ %s not found or not executable (install package rf-stack-update >= 0.1.2)$(NC)\n" "$$script" >&2; \
+		exit 1; \
+	fi; \
 	if [ "$(DRY_RUN)" = "1" ]; then \
 		printf '  ▶ [dry-run] %s\n' "$$script"; \
 	else \
