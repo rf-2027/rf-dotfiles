@@ -19,7 +19,8 @@ rundir="${RF_GSR_BLOCK_RUNDIR:-/run/user}"
 user_ctl() {
   local uid="$1" user="$2"
   shift 2
-  "$runuser_bin" -u "$user" -- env \
+  # Un manager --user colgado no debe bloquear el barrido: timeout por llamada.
+  timeout "${RF_GSR_BLOCK_TIMEOUT:-15}" "$runuser_bin" -u "$user" -- env \
     XDG_RUNTIME_DIR="/run/user/${uid}" \
     "$systemctl_bin" --user "$@"
 }

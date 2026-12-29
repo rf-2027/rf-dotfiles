@@ -119,6 +119,8 @@ check "el script no hardcodea /home/<user>" [ -z "$(grep -F '/home/' "$SCRIPT" |
 check "el timer barre cada 3 horas" grep -qx 'OnUnitActiveSec=3h' "$REPO_ROOT/scripts/systemd/rf-gsr-block.timer"
 check "el timer corre al arrancar" grep -qx 'OnBootSec=3min' "$REPO_ROOT/scripts/systemd/rf-gsr-block.timer"
 check "el servicio invoca enforce" grep -qx 'ExecStart=/usr/local/bin/rf-gsr-block enforce' "$REPO_ROOT/scripts/systemd/rf-gsr-block.service"
+check "el servicio tiene timeout" grep -qx 'TimeoutStartSec=120' "$REPO_ROOT/scripts/systemd/rf-gsr-block.service"
+check "systemctl --user va bajo timeout" grep -q 'timeout .*runuser' "$SCRIPT"
 
 # --- Sin paquete ni servicio: no hace nada ----------------------------------
 reset_state
