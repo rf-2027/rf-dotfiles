@@ -33,7 +33,7 @@ fail_or_warn() {
 
 status=0
 if command -v pnpm >/dev/null 2>&1; then
-  pnpm add -g "@zaly/cli@$ZALY_VERSION" || status=$?
+  pnpm add -g --allow-build=@zaly/cli "@zaly/cli@$ZALY_VERSION" || status=$?
 elif command -v npm >/dev/null 2>&1; then
   npm install -g "@zaly/cli@$ZALY_VERSION" || status=$?
 else
