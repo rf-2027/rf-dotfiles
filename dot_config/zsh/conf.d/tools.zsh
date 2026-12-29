@@ -34,6 +34,7 @@ fi
 
 # Workstation aliases
 alias agy="$HOME/.local/bin/agy"
+alias droid="$HOME/.local/bin/droid-auto"
 alias claude-yolo="claude --dangerously-skip-permissions"
 alias cz="chezmoi"
 alias pn="pnpm"

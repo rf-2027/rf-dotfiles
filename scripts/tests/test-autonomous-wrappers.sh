@@ -254,8 +254,51 @@ test_wrapper() {
 
 check "symlink_agent ya no está en la fuente" [ ! -e "$REPO_ROOT/dot_local/bin/symlink_agent" ]
 
+# El CLI real de Droid vive en ~/.local/bin/droid y se autoactualiza: nunca versionar
+# dot_local/bin/executable_droid o se pisaría. El wrapper es droid-auto.
+for profile in clavis omarchy nyxuri clavis-upstream; do
+  check "$profile no gestiona .local/bin/droid (CLI real intacto)" \
+    profile_excludes "$profile" ".local/bin/droid"
+done
+
 test_wrapper "opencode-auto" "opencode" --auto
 test_wrapper "grok-auto" "grok" --permission-mode bypassPermissions
+test_wrapper "droid-auto" "droid" exec -m custom:subq-savant-latest --skip-permissions-unsafe
+
+# --- Alias droid -> wrapper droid-auto en bash, fish y zsh -------------------
+# shellcheck disable=SC2016 # $HOME es literal en la plantilla versionada
+DROID_ALIAS='alias droid="$HOME/.local/bin/droid-auto"'
+BASHRC_TMPL="$REPO_ROOT/dot_bashrc.tmpl"
+ZSH_TOOLS="$REPO_ROOT/dot_config/zsh/conf.d/tools.zsh"
+FISH_CONFS=(
+  "$REPO_ROOT/dot_config/fish/conf.d/agy.fish"
+  "$REPO_ROOT/dot_config/fish/conf.d/rf-common.fish"
+)
+
+check "dot_bashrc.tmpl define alias droid al wrapper droid-auto" \
+  grep -Fq "$DROID_ALIAS" "$BASHRC_TMPL"
+check "dot_config/zsh/conf.d/tools.zsh define alias droid al wrapper droid-auto" \
+  grep -Fq "$DROID_ALIAS" "$ZSH_TOOLS"
+if command -v fish >/dev/null 2>&1; then
+  mkdir -p "$WORK/alias-home"
+  for fish_conf in "${FISH_CONFS[@]}"; do
+    # shellcheck disable=SC2016 # $argv lo expande fish
+    fish_alias="$(env -i HOME="$WORK/alias-home" PATH="/usr/bin:/bin" \
+      fish --no-config -c 'source "$argv[1]"; functions droid' -- "$fish_conf" 2>/dev/null || true)"
+    check "fish ($(basename "$fish_conf")) define alias droid al wrapper droid-auto" \
+      grep -Fq "alias droid=$WORK/alias-home/.local/bin/droid-auto" <<<"$fish_alias"
+  done
+else
+  for fish_conf in "${FISH_CONFS[@]}"; do
+    check "fish ($(basename "$fish_conf")) define alias droid al wrapper droid-auto" \
+      grep -Fq "$DROID_ALIAS" "$fish_conf"
+  done
+fi
+
+check "AGENTS.md documenta dot_local/bin/executable_droid-auto" \
+  grep -Fq 'dot_local/bin/executable_droid-auto' "$REPO_ROOT/AGENTS.md"
+check "AGENTS.md documenta --skip-permissions-unsafe" \
+  grep -Fq -- '--skip-permissions-unsafe' "$REPO_ROOT/AGENTS.md"
 
 printf '\n%d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]
