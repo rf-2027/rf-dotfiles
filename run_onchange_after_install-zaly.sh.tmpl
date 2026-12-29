@@ -11,6 +11,12 @@ ZALY_VERSION="0.12.0"
 
 echo "==> [chezmoi] Instalando/actualizando zaly $ZALY_VERSION para {{ .chezmoi.username }}..."
 
+export PNPM_HOME="${PNPM_HOME:-$HOME/.local/share/pnpm}"
+case ":$PATH:" in
+  *":$PNPM_HOME/bin:"*) ;;
+  *) export PATH="$PNPM_HOME/bin:$PNPM_HOME:$PATH" ;;
+esac
+
 if command -v zaly >/dev/null 2>&1 && [[ "$(zaly --version 2>/dev/null)" == "$ZALY_VERSION" ]]; then
   echo "==> [chezmoi] zaly $ZALY_VERSION ya está instalado."
   exit 0
