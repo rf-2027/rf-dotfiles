@@ -33,7 +33,9 @@ fi
 if systemctl --user is-active --quiet clavis-shell.service 2>/dev/null; then
   systemctl --user restart clavis-shell.service
   echo "==> [browser-launchers] clavis-shell.service reiniciado."
-elif command -v qs >/dev/null 2>&1; then
+elif [[ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]] && command -v qs >/dev/null 2>&1; then
   qs -c clavis -n
   echo "==> [browser-launchers] Clavis recargado con qs."
+else
+  echo "==> [browser-launchers] Sin sesión gráfica ni clavis-shell activo; omitiendo recarga de Clavis."
 fi
