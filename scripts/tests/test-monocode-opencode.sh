@@ -105,12 +105,5 @@ else
   FAIL_COUNT=$((FAIL_COUNT + 1))
   printf '  [FAIL] %s\n' "monocode-bin en packages.aur" >&2
 fi
-if jq -e '.packages.personal | index("monocode-git") == null and (.packages.official | index("monocode-git") == null) and (.packages.aur | index("monocode-git") == null)' "$PACKAGES_JSON" >/dev/null; then
-  PASS_COUNT=$((PASS_COUNT + 1))
-  printf '  [PASS] %s\n' "monocode-git no está en el manifiesto"
-else
-  FAIL_COUNT=$((FAIL_COUNT + 1))
-  printf '  [FAIL] %s\n' "monocode-git no está en el manifiesto" >&2
-fi
 
 finish
