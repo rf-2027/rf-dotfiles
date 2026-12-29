@@ -34,14 +34,57 @@ render_user() {
   tar -xf "$TMP_ROOT/$user.tar" -C "$out"
 }
 
-# Normaliza solo el nombre de usuario en los scripts de sistema del nivel raíz.
+# Drop-ins exclusivos del build congelado /opt/clavis-classic (PR #219):
+# única excepción esperada entre niri y niri-classic.
+CLASSIC_WIRING_FILES=(
+  ".config/environment.d/10-clavis-classic.conf"
+  ".config/systemd/user/clavis-shell.service.d/10-classic.conf"
+)
+CLASSIC_WIRING_TEMPLATES=(
+  "dot_config/environment.d/10-clavis-classic.conf.tmpl"
+  "dot_config/systemd/user/clavis-shell.service.d/10-classic.conf.tmpl"
+)
+
+# Normaliza solo el nombre de usuario en los scripts de sistema del nivel raíz,
+# preservando REPO_ROOT por si el worktree contiene el nombre del usuario.
 # El resto del árbol se compara byte a byte.
 normalize_scripts() {
   local tree="$1" from="$2" to="$3"
+  local sentinel="__RF_REPO_ROOT__"
   find "$tree" -maxdepth 1 -type f -name '*.sh' -print0 |
     while IFS= read -r -d '' file; do
-      sed -i "s/$from/$to/g" "$file"
+      sed -i \
+        -e "s|${REPO_ROOT}|${sentinel}|g" \
+        -e "s|${from}|${to}|g" \
+        -e "s|${sentinel}|${REPO_ROOT}|g" \
+        "$file"
     done
+}
+
+strip_classic_wiring() {
+  local tree="$1" rel
+  for rel in "${CLASSIC_WIRING_FILES[@]}"; do
+    rm -f "$tree/$rel"
+  done
+}
+
+filter_allowed_templates() {
+  local line rel allowed skip
+  while IFS= read -r line; do
+    [[ -z "$line" ]] && continue
+    rel="${line#"$REPO_ROOT"/}"
+    rel="${rel%%:*}"
+    skip=0
+    for allowed in "${CLASSIC_WIRING_TEMPLATES[@]}"; do
+      if [[ "$rel" == "$allowed" ]]; then
+        skip=1
+        break
+      fi
+    done
+    if [[ "$skip" -eq 0 ]]; then
+      printf '%s\n' "$line"
+    fi
+  done
 }
 
 for user in niri niri-classic niri-test; do
@@ -55,6 +98,7 @@ for user in niri niri-classic niri-test; do
 done
 
 normalize_scripts "$TMP_ROOT/niri-classic" "niri-classic" "niri"
+strip_classic_wiring "$TMP_ROOT/niri-classic"
 normalize_scripts "$TMP_ROOT/niri-test" "niri-test" "niri"
 
 check_same() {
@@ -71,8 +115,16 @@ check_same() {
 check_same niri-classic
 check_same niri-test
 
-# Guarda estática: ningún template debe volver a enumerar usuarios niri a mano.
-enumerated="$(grep -RIn --include='*.tmpl' -E '"niri-(classic|test)"|"sura"' "$REPO_ROOT" || true)"
+# Guarda estática: ningún template debe volver a enumerar usuarios niri a mano
+# (salvo los drop-ins de wiring a /opt/clavis-classic).
+enumerated="$(
+  {
+    grep -RIn --include='*.tmpl' -E '"niri-(classic|test)"|"sura"' "$REPO_ROOT" || true
+    if [[ -d "$REPO_ROOT/.chezmoitemplates" ]]; then
+      grep -RIn -E '"niri-(classic|test)"|"sura"' "$REPO_ROOT/.chezmoitemplates" || true
+    fi
+  } | filter_allowed_templates
+)"
 if [[ -z "$enumerated" ]]; then
   pass "ningún template enumera usuarios niri a mano"
 else

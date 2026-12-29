@@ -98,17 +98,37 @@ Name=New Window
 Exec=/usr/bin/google-chrome-stable
 EOF
 
-render_launcher() {
-  local src="$1" dest="$2"
+render_launcher_for() {
+  local user="$1" src="$2" dest="$3" extra_override="${4:-}"
+  local override
+  if [ -n "$extra_override" ]; then
+    override="$extra_override"
+  else
+    override="{\"chezmoi\":{\"username\":\"$user\",\"homeDir\":\"/tmp/fakehome\"}}"
+  fi
   CHEZMOI_PROFILE=clavis chezmoi execute-template \
     --source="$REPO_ROOT" \
     --config="$WORK/chezmoi.toml" \
-    --override-data '{"chezmoi":{"username":"niri","homeDir":"/tmp/fakehome"}}' \
+    --override-data "$override" \
     '{{ template "browser-launcher" (dict "id" "google-chrome.desktop" "src" "'"$src"'" "root" .) }}' \
     > "$dest"
 }
 
+render_launcher() {
+  render_launcher_for "niri" "$1" "$2"
+}
+
 render_launcher "$WORK/system-chrome.desktop" "$WORK/rendered.desktop"
+
+check "niri-classic renderiza sin error (fallback a niri)" \
+  render_launcher_for "niri-classic" "$WORK/system-chrome.desktop" "$WORK/rendered-classic.desktop"
+check "niri-classic produce salida byte a byte igual a niri" \
+  cmp -s "$WORK/rendered.desktop" "$WORK/rendered-classic.desktop"
+check "perfil con entries vacías no falla" \
+  render_launcher_for "niri-classic" "$WORK/system-chrome.desktop" "$WORK/rendered-empty.desktop" \
+    '{"chezmoi":{"username":"niri-classic","homeDir":"/tmp/fakehome"},"browser_launchers":{"niri-classic":{"entries":{}}}}'
+check "perfil con entries vacías emite salida vacía" \
+  [ ! -s "$WORK/rendered-empty.desktop" ]
 
 check "renombra Name a la etiqueta del manifiesto" \
   grep -Fxq 'Name=C-25ASAB-25asab015@ujmd.edu.sv' "$WORK/rendered.desktop"
