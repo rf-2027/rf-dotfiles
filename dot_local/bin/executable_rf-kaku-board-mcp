@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Wrapper de `kaku-board mcp`: se niega si OPENBOARD_STORE no existe o
+# solo tiene esquema (0 proyectos y 0 tareas), para no crear la base.
+# La medición la hace rf-kaku-board-stats (tablas en singular).
+set -euo pipefail
+
+STORE="${OPENBOARD_STORE:-/z/kaku-board/OpenBoard.sqlite}"
+SQLITE_BIN="${RF_KAKU_BOARD_SQLITE:-sqlite3}"
+KAKU_BIN="${KAKU_BOARD_BIN:-kaku-board}"
+
+resolve_board_stats() {
+  local cand self
+  self="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/rf-kaku-board-stats"
+  for cand in \
+    "${RF_KAKU_BOARD_STATS:-}" \
+    "$self" \
+    "${HOME}/.local/bin/rf-kaku-board-stats" \
+    "$(command -v rf-kaku-board-stats 2>/dev/null || true)"; do
+    if [[ -n "$cand" && -x "$cand" ]]; then
+      printf '%s' "$cand"
+      return 0
+    fi
+  done
+  return 1
+}
+
+parse_stat() {
+  local line="$1" key="$2" val
+  val="$(printf '%s\n' "$line" | sed -n "s/.*${key}=\\([^ ]*\\).*/\\1/p")"
+  printf '%s\n' "${val:-0}"
+}
+
+if [[ ! -e "$STORE" ]]; then
+  printf 'rf-kaku-board-mcp: OPENBOARD_STORE no existe (%s). No se lanza kaku-board mcp ni se crea el archivo.\n' "$STORE" >&2
+  exit 1
+fi
+
+helper=""
+if ! helper="$(resolve_board_stats)"; then
+  printf 'rf-kaku-board-mcp: no se encontró rf-kaku-board-stats. No se lanza kaku-board mcp.\n' >&2
+  exit 1
+fi
+
+line=""
+rc=0
+line="$(SQLITE3="$SQLITE_BIN" "$helper" --store "$STORE")" || rc=$?
+if (( rc == 2 )) || [[ "$(parse_stat "$line" integrity)" != "ok" ]]; then
+  printf 'rf-kaku-board-mcp: OPENBOARD_STORE ilegible o corrupto (%s). No se lanza kaku-board mcp.\n' "$STORE" >&2
+  exit 1
+fi
+projects="$(parse_stat "$line" projects)"
+tasks="$(parse_stat "$line" tasks)"
+[[ "$projects" =~ ^[0-9]+$ ]] || projects=0
+[[ "$tasks" =~ ^[0-9]+$ ]] || tasks=0
+if (( projects == 0 && tasks == 0 )); then
+  printf 'rf-kaku-board-mcp: OPENBOARD_STORE solo tiene esquema (0 proyectos, 0 tareas). No se lanza kaku-board mcp.\n' "$STORE" >&2
+  exit 1
+fi
+
+exec "$KAKU_BIN" mcp "$@"

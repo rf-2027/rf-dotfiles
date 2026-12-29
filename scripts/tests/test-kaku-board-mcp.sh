@@ -63,7 +63,7 @@ assert_all_openboard() {
   local h="$1"
   jq -e '
     .mcpServers.openboard == {
-      command: "kaku-board",
+      command: "rf-kaku-board-mcp",
       args: ["mcp"],
       env: { OPENBOARD_STORE: "/z/kaku-board/OpenBoard.sqlite" },
       disabled: false
@@ -71,7 +71,7 @@ assert_all_openboard() {
   ' "$h/.gemini/config/mcp_config.json" >/dev/null \
   && jq -e '
     .mcpServers.openboard == {
-      command: "kaku-board",
+      command: "rf-kaku-board-mcp",
       args: ["mcp"],
       env: { OPENBOARD_STORE: "/z/kaku-board/OpenBoard.sqlite" }
     }
@@ -79,7 +79,7 @@ assert_all_openboard() {
   && jq -e '
     .mcp.servers.openboard == {
       type: "local",
-      command: ["kaku-board", "mcp"],
+      command: ["rf-kaku-board-mcp", "mcp"],
       environment: { OPENBOARD_STORE: "/z/kaku-board/OpenBoard.sqlite" }
     }
   ' "$h/.config/opencode/opencode.json" >/dev/null \
@@ -88,7 +88,7 @@ import sys, tomllib
 from pathlib import Path
 data = tomllib.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 expected = {
-    "command": "kaku-board",
+    "command": "rf-kaku-board-mcp",
     "args": ["mcp"],
     "env": {"OPENBOARD_STORE": "/z/kaku-board/OpenBoard.sqlite"},
     "enabled": True,

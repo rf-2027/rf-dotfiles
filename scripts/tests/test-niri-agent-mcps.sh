@@ -195,7 +195,7 @@ from pathlib import Path
 data = tomllib.loads(Path(sys.argv[1]).read_text())
 ms = data["mcp_servers"]
 ok = (
-    ms["openboard"] == {"command": "kaku-board", "args": ["mcp"], "env": {"OPENBOARD_STORE": "/z/kaku-board/OpenBoard.sqlite"}, "enabled": True}
+    ms["openboard"] == {"command": "rf-kaku-board-mcp", "args": ["mcp"], "env": {"OPENBOARD_STORE": "/z/kaku-board/OpenBoard.sqlite"}, "enabled": True}
     and ms["tinyfish"] == {"url": "https://agent.tinyfish.ai/mcp", "enabled": True}
     and ms["ticktick"] == {"url": "https://mcp.ticktick.com", "enabled": True}
     and ms["honcho"] == {
@@ -213,7 +213,7 @@ check "niri: Grok conserva fuente de canal, quita URL vieja y mantiene permisos 
 check "niri: AGY mcp_config.json deja openboard, tinyfish, ticktick, honcho (y NO duplica cloudflare porque lo trae el plugin)" \
   jq -e --arg auth "Bearer hch-test-key" '
     .customFlag == true
-    and .mcpServers.openboard == {"command":"kaku-board","args":["mcp"],"env":{"OPENBOARD_STORE":"/z/kaku-board/OpenBoard.sqlite"},"disabled":false}
+    and .mcpServers.openboard == {"command":"rf-kaku-board-mcp","args":["mcp"],"env":{"OPENBOARD_STORE":"/z/kaku-board/OpenBoard.sqlite"},"disabled":false}
     and .mcpServers.tinyfish == {"url":"https://agent.tinyfish.ai/mcp","disabled":false}
     and .mcpServers.ticktick == {"url":"https://mcp.ticktick.com","disabled":false}
     and .mcpServers.honcho == {"url":"https://mcp.honcho.dev","headers":{"X-Honcho-Plugin":"antigravity","X-Honcho-Workspace-ID":"UNICA","Authorization":$auth},"disabled":false}
@@ -223,7 +223,7 @@ check "niri: con clave, mcp_config.json queda en 600" \
   [ "$(stat -c %a "$h/.gemini/config/mcp_config.json")" == "600" ]
 check "niri: zaly deja openboard, tinyfish, ticktick y honcho con los headers de zaly" \
   jq -e --arg auth "Bearer hch-test-key" '
-    .mcp.openboard == {"type":"stdio","command":"kaku-board","args":["mcp"],"env":{"OPENBOARD_STORE":"/z/kaku-board/OpenBoard.sqlite"}}
+    .mcp.openboard == {"type":"stdio","command":"rf-kaku-board-mcp","args":["mcp"],"env":{"OPENBOARD_STORE":"/z/kaku-board/OpenBoard.sqlite"}}
     and .mcp.tinyfish == {"type":"http","url":"https://agent.tinyfish.ai/mcp"}
     and .mcp.ticktick == {"type":"http","url":"https://mcp.ticktick.com"}
     and .mcp.honcho == {"type":"http","url":"https://mcp.honcho.dev","headers":{"X-Honcho-Plugin":"zaly","X-Honcho-Workspace-ID":"UNICA","Authorization":$auth}}
@@ -233,13 +233,13 @@ check "niri: zaly config.json queda en 600" \
   [ "$(stat -c %a "$h/.config/zaly/config.json")" == "600" ]
 check "niri: Cursor deja openboard y cloudflare" \
   jq -e '
-    .mcpServers.openboard == {"command":"kaku-board","args":["mcp"],"env":{"OPENBOARD_STORE":"/z/kaku-board/OpenBoard.sqlite"}}
+    .mcpServers.openboard == {"command":"rf-kaku-board-mcp","args":["mcp"],"env":{"OPENBOARD_STORE":"/z/kaku-board/OpenBoard.sqlite"}}
     and .mcpServers.cloudflare == {"url":"https://mcp.cloudflare.com/mcp"}
     and (.mcpServers | has("honcho") | not)
   ' "$h/.cursor/mcp.json" >/dev/null
 check "niri: OpenCode deja openboard (local) y cloudflare (remote)" \
   jq -e '
-    .mcp.servers.openboard == {"type":"local","command":["kaku-board","mcp"],"environment":{"OPENBOARD_STORE":"/z/kaku-board/OpenBoard.sqlite"}}
+    .mcp.servers.openboard == {"type":"local","command":["rf-kaku-board-mcp","mcp"],"environment":{"OPENBOARD_STORE":"/z/kaku-board/OpenBoard.sqlite"}}
     and .mcp.servers.cloudflare == {"type":"remote","url":"https://mcp.cloudflare.com/mcp"}
     and (.mcp.servers | has("honcho") | not)
   ' "$h/.config/opencode/opencode.json" >/dev/null
@@ -312,8 +312,8 @@ render_hook "$h" rollo
 check "rollo: termina con 0 sin necesitar grok, agy ni npm" env PATH="/usr/bin:/bin" bash "$h/hook.sh"
 check "rollo: recibe openboard y NO recibe cloudflare, tinyfish, ticktick ni honcho" \
   bash -c '
-    jq -e ".mcpServers.openboard.command == \"kaku-board\" and (.mcpServers | has(\"cloudflare\") | not) and (.mcpServers | has(\"honcho\") | not)" "$1" >/dev/null \
-    && jq -e ".mcpServers.openboard.command == \"kaku-board\" and (.mcpServers | has(\"cloudflare\") | not)" "$2" >/dev/null \
+    jq -e ".mcpServers.openboard.command == \"rf-kaku-board-mcp\" and (.mcpServers | has(\"cloudflare\") | not) and (.mcpServers | has(\"honcho\") | not)" "$1" >/dev/null \
+    && jq -e ".mcpServers.openboard.command == \"rf-kaku-board-mcp\" and (.mcpServers | has(\"cloudflare\") | not)" "$2" >/dev/null \
     && jq -e ".mcp.servers.openboard.type == \"local\" and (.mcp.servers | has(\"cloudflare\") | not)" "$3" >/dev/null
   ' _ "$h/.gemini/config/mcp_config.json" "$h/.cursor/mcp.json" "$h/.config/opencode/opencode.json"
 check "rollo: no crea ~/.config/cloudflare, ~/.config/honcho ni ~/.gemini/AGENTS.md" \

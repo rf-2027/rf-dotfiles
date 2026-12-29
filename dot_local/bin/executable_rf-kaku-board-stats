@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Medición del tablero OpenBoard, misma interfaz que kaku-board-data
+# scripts/board-stats.sh (--store / --dump).
+# Tablas reales en SINGULAR (project, task, lane, label); la línea impresa
+# usa claves en plural: projects=.. tasks=.. lanes=.. labels=..
+# Si hay un board-stats.sh de kaku-board-data, se delega a él.
+set -euo pipefail
+
+SQLITE3="${SQLITE3:-${RF_KAKU_BOARD_SQLITE:-sqlite3}}"
+
+try_upstream() {
+  local cand self
+  self="$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")"
+  for cand in \
+    "${RF_KAKU_BOARD_UPSTREAM_STATS:-}" \
+    "${KAKU_BOARD_STATS:-}" \
+    "${KAKU_BOARD_DATA_DIR:-}/scripts/board-stats.sh" \
+    "${RF_KAKU_BOARD_SYNC_DIR:-}/scripts/board-stats.sh" \
+    "${KAKU_BOARD_CLONE:-}/scripts/board-stats.sh"; do
+    if [[ -n "$cand" && -x "$cand" ]]; then
+      cand="$(readlink -f "$cand" 2>/dev/null || printf '%s' "$cand")"
+      if [[ "$cand" != "$self" ]]; then
+        exec "$cand" "$@"
+      fi
+    fi
+  done
+}
+
+try_upstream "$@"
+
+usage() {
+  printf 'uso: rf-kaku-board-stats --store FILE | --dump FILE\n' >&2
+  exit 2
+}
+
+emit() {
+  printf 'projects=%s tasks=%s lanes=%s labels=%s user_version=%s integrity=%s\n' \
+    "${1:-0}" "${2:-0}" "${3:-0}" "${4:-0}" "${5:-0}" "${6:-error}"
+}
+
+table_count() {
+  local db="$1" table="$2" exists
+  exists="$("$SQLITE3" "$db" "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='$table';" 2>/dev/null || echo 0)"
+  if [[ "$exists" == "1" ]]; then
+    "$SQLITE3" "$db" "SELECT COUNT(*) FROM \"$table\";" 2>/dev/null || echo 0
+  else
+    echo 0
+  fi
+}
+
+measure_db() {
+  local db="$1"
+  local integrity uv projects=0 tasks=0 lanes=0 labels=0
+  integrity="$("$SQLITE3" "$db" "PRAGMA integrity_check;" 2>/dev/null || true)"
+  integrity="${integrity%%$'\n'*}"
+  integrity="${integrity// /_}"
+  uv="$("$SQLITE3" "$db" "PRAGMA user_version;" 2>/dev/null || echo 0)"
+  if [[ "$integrity" != "ok" ]]; then
+    emit 0 0 0 0 "${uv:-0}" "${integrity:-error}"
+    return 2
+  fi
+  projects="$(table_count "$db" project)"
+  tasks="$(table_count "$db" task)"
+  lanes="$(table_count "$db" lane)"
+  labels="$(table_count "$db" label)"
+  emit "$projects" "$tasks" "$lanes" "$labels" "${uv:-0}" ok
+}
+
+mode="${1:-}"
+file="${2:-}"
+[[ -n "$mode" && -n "$file" ]] || usage
+
+tmp="$(mktemp "${TMPDIR:-/tmp}/rf-kaku-board-stats.XXXXXX")"
+cleanup() { rm -f "$tmp" "${tmp}-wal" "${tmp}-shm"; }
+trap cleanup EXIT
+
+case "$mode" in
+  --store)
+    if [[ ! -f "$file" ]] || ! "$SQLITE3" "$file" ".backup '$tmp'" >/dev/null 2>&1; then
+      emit 0 0 0 0 0 error
+      exit 2
+    fi
+    ;;
+  --dump)
+    rm -f "$tmp"
+    if [[ ! -f "$file" ]] || ! "$SQLITE3" -bail "$tmp" <"$file" >/dev/null 2>&1; then
+      emit 0 0 0 0 0 error
+      exit 2
+    fi
+    ;;
+  *)
+    usage
+    ;;
+esac
+
+measure_db "$tmp"

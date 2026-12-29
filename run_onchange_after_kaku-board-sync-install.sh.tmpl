@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# Instala y habilita el servicio y timer systemd de usuario `rf-kaku-board-sync`
+# Instala el servicio y timer systemd de usuario `rf-kaku-board-sync`
 # para respaldar el tablero de KakuBoard cada hora (solo para el usuario dueño)
 # y activa linger para que corra incluso sin sesión gráfica activa.
+# Corre DESPUÉS de kaku-board-data.sh (nombre de destino kaku-board-sync-install.sh).
+# No hace enable --now si la base no tiene proyectos ni tareas.
 # Funciona tanto con bus systemd --user activo como en modo headless (sudo -u <user> -H).
 # rf-kaku-board-sync hash: {{ include "dot_local/bin/executable_rf-kaku-board-sync" | sha256sum }}
+# rf-kaku-board-stats hash: {{ include "dot_local/bin/executable_rf-kaku-board-stats" | sha256sum }}
 set -euo pipefail
 
 {{- if or (eq .chezmoi.username "guest") (eq .chezmoi.username "sandbox") }}
@@ -17,6 +20,9 @@ SCRIPT_PATH="${RF_KAKU_BOARD_SYNC_BIN:-$TARGET_HOME/.local/bin/rf-kaku-board-syn
 UNIT_DIR="${RF_KAKU_BOARD_SYNC_UNIT_DIR:-$TARGET_HOME/.config/systemd/user}"
 SYSTEMCTL_BIN="${RF_KAKU_BOARD_SYNC_SYSTEMCTL:-systemctl}"
 LOGINCTL_BIN="${RF_KAKU_BOARD_SYNC_LOGINCTL:-loginctl}"
+STORE="${RF_KAKU_BOARD_STORE:-${OPENBOARD_STORE:-/z/kaku-board/OpenBoard.sqlite}}"
+SQLITE_BIN="${RF_KAKU_BOARD_SQLITE:-sqlite3}"
+STATS_BIN="${RF_KAKU_BOARD_STATS:-$TARGET_HOME/.local/bin/rf-kaku-board-stats}"
 
 if [[ "$CURRENT_USER" != "$OWNER_USER" ]]; then
   echo "==> [chezmoi] El timer rf-kaku-board-sync está reservado para el usuario dueño ($OWNER_USER); omitido para $CURRENT_USER."
@@ -67,6 +73,21 @@ ensure_linger() {
   return 0
 }
 
+store_has_data() {
+  local store="$1" helper="$STATS_BIN" line projects=0 tasks=0
+  [[ -f "$store" ]] || return 1
+  if [[ ! -x "$helper" ]]; then
+    helper="$(command -v rf-kaku-board-stats 2>/dev/null || true)"
+  fi
+  [[ -n "$helper" && -x "$helper" ]] || return 1
+  line="$(SQLITE3="$SQLITE_BIN" "$helper" --store "$store" 2>/dev/null)" || return 1
+  projects="$(printf '%s\n' "$line" | sed -n 's/.*projects=\([^ ]*\).*/\1/p')"
+  tasks="$(printf '%s\n' "$line" | sed -n 's/.*tasks=\([^ ]*\).*/\1/p')"
+  [[ "$projects" =~ ^[0-9]+$ ]] || projects=0
+  [[ "$tasks" =~ ^[0-9]+$ ]] || tasks=0
+  (( projects > 0 || tasks > 0 ))
+}
+
 service_content="$(cat <<EOF
 [Unit]
 Description=Respaldo horario del tablero de kaku-board en kaku-board-data
@@ -103,14 +124,27 @@ mkdir -p "$UNIT_DIR" "$UNIT_DIR/timers.target.wants"
 install_unit "rf-kaku-board-sync.service" "$service_content" || true
 install_unit "rf-kaku-board-sync.timer" "$timer_content" || true
 
-# Asegura habilitación en disco incluso sin bus systemd --user (ej. sudo -u <user> -H).
-ln -sfn "../rf-kaku-board-sync.timer" "$UNIT_DIR/timers.target.wants/rf-kaku-board-sync.timer"
-
+TIMER_LINK="$UNIT_DIR/timers.target.wants/rf-kaku-board-sync.timer"
+has_bus=0
 if command -v "$SYSTEMCTL_BIN" >/dev/null 2>&1 && "$SYSTEMCTL_BIN" --user daemon-reload >/dev/null 2>&1; then
-  "$SYSTEMCTL_BIN" --user enable --now rf-kaku-board-sync.timer >/dev/null 2>&1 || true
-  echo "==> [chezmoi] rf-kaku-board-sync.timer activo."
+  has_bus=1
+fi
+
+if store_has_data "$STORE"; then
+  # Asegura habilitación en disco incluso sin bus systemd --user (ej. sudo -u <user> -H).
+  ln -sfn "../rf-kaku-board-sync.timer" "$TIMER_LINK"
+  if (( has_bus )); then
+    "$SYSTEMCTL_BIN" --user enable --now rf-kaku-board-sync.timer >/dev/null 2>&1 || true
+    echo "==> [chezmoi] rf-kaku-board-sync.timer activo."
+  else
+    echo "==> [chezmoi] Sin bus systemd --user; rf-kaku-board-sync.timer queda habilitado en disco para el próximo login."
+  fi
 else
-  echo "==> [chezmoi] Sin bus systemd --user; rf-kaku-board-sync.timer queda habilitado en disco para el próximo login."
+  rm -f "$TIMER_LINK"
+  if (( has_bus )); then
+    "$SYSTEMCTL_BIN" --user disable --now rf-kaku-board-sync.timer >/dev/null 2>&1 || true
+  fi
+  echo "==> [chezmoi] Aviso: $STORE no tiene proyectos ni tareas; rf-kaku-board-sync.timer queda instalado pero desactivado."
 fi
 
 ensure_linger
