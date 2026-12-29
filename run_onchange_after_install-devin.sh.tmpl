@@ -24,8 +24,19 @@ if [[ ! -x "$REAL_DEVIN" ]]; then
     fail_or_warn "curl no está disponible para instalar Devin CLI" 1
   fi
   echo "==> [chezmoi] Instalando Devin CLI desde cli.devin.ai..."
+  # chezmoi instala dot_local/bin/executable_devin antes de run_after; install.sh
+  # aborta si ~/.local/bin/devin existe y no es symlink. Se aparta y se restaura.
+  wrapper_bak=""
+  if [[ -f "$WRAPPER_DST" && ! -L "$WRAPPER_DST" ]]; then
+    wrapper_bak="${WRAPPER_DST}.bak.$$"
+    mv -f "$WRAPPER_DST" "$wrapper_bak"
+  fi
   status=0
   curl -fsSL https://cli.devin.ai/install.sh | bash || status=$?
+  if [[ -n "$wrapper_bak" && -f "$wrapper_bak" ]]; then
+    rm -f "$WRAPPER_DST"
+    mv -f "$wrapper_bak" "$WRAPPER_DST"
+  fi
   if [[ $status -ne 0 ]]; then
     fail_or_warn "falló la instalación de Devin CLI" "$status"
   fi
