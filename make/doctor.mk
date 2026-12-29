@@ -67,6 +67,12 @@ endif
 			else \
 				printf "$(YELLOW)  ⚠ apagado nocturno:$(NC) rf-night-shutdown.timer no habilitado ($$NIGHT_TIMER)\n"; \
 			fi; \
+			GSR_TIMER=$$(systemctl is-enabled rf-gsr-block.timer 2>/dev/null || true); \
+			if [ "$$GSR_TIMER" = "enabled" ]; then \
+				printf "$(GREEN)  ✓ bloqueo gsr:$(NC) rf-gsr-block.timer habilitado\n"; \
+			else \
+				printf "$(YELLOW)  ⚠ bloqueo gsr:$(NC) rf-gsr-block.timer no habilitado ($$GSR_TIMER)\n"; \
+			fi; \
 		fi; \
 		if [ "$$ERRORS" -ne 0 ]; then \
 			exit 1; \

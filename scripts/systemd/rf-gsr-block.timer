@@ -1,0 +1,11 @@
+[Unit]
+Description=Revisar cada 3 horas que gpu-screen-recorder siga fuera del sistema
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=3h
+Persistent=false
+Unit=rf-gsr-block.service
+
+[Install]
+WantedBy=timers.target

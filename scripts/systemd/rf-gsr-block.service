@@ -1,0 +1,7 @@
+[Unit]
+Description=Deshabilitar y desinstalar gpu-screen-recorder
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/rf-gsr-block enforce
