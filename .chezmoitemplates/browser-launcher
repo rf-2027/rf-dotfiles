@@ -1,8 +1,10 @@
 {{- $id := .id -}}
 {{- $root := .root -}}
+{{- $launchers := index $root "browser_launchers" -}}
 {{- $perfil := "niri" -}}
-{{- if eq $root.chezmoi.username "niri-classic" -}}{{- $perfil = "niri-classic" -}}{{- end -}}
-{{- $entradas := index $root.browser_launchers $perfil "entries" -}}
+{{- if and $launchers (hasKey $launchers $root.chezmoi.username) -}}{{- $perfil = $root.chezmoi.username -}}{{- end -}}
+{{- $datos := and $launchers (index $launchers $perfil) -}}
+{{- $entradas := and $datos (index $datos "entries") -}}
 {{- $e := and $entradas (index $entradas $id) -}}
 {{- $src := index . "src" -}}
 {{- $path := default (printf "/usr/share/applications/%s" $id) $src -}}
