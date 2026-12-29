@@ -11,7 +11,6 @@
 # - dot_config/rf-omaview/config.json fija moveDirectory=/z/wallpaper-collection
 #   y favoriteDirectory=/z/wallpaper-collection/favorites.
 # - .chezmoidata/packages.json declara rf-omaview y conserva imv (quicklook).
-# - rf-stack-update mantiene rf-omaview actualizado.
 # - AGENTS.md documenta el cambio.
 # ==============================================================================
 set -euo pipefail
@@ -20,7 +19,6 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MIMEAPPS="$REPO_ROOT/dot_config/mimeapps.list"
 PACKAGES="$REPO_ROOT/.chezmoidata/packages.json"
 CONFIG="$REPO_ROOT/dot_config/rf-omaview/config.json"
-STACK_UPDATE="$REPO_ROOT/dot_local/bin/executable_rf-stack-update"
 AGENTS_DOC="$REPO_ROOT/AGENTS.md"
 EXPECTED_DESKTOP="rf-omaview.desktop"
 DESKTOP_FILE=""
@@ -70,8 +68,6 @@ check "packages.json ya no declara omarchy/omaview" \
   [ -z "$(grep -F '"omarchy/omaview"' "$PACKAGES" || true)" ]
 check "packages.json conserva imv para quicklook" \
   grep -Fq '"imv"' "$PACKAGES"
-check "rf-stack-update actualiza rf-omaview" \
-  grep -Fq 'upgrade_pkg rf-omaview' "$STACK_UPDATE"
 check "AGENTS.md documenta rf-omaview" grep -Fq 'rf-omaview' "$AGENTS_DOC"
 
 printf '\n%d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"

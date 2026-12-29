@@ -1,0 +1,16 @@
+{
+  "rf_stack_update_migration": {
+    "package_name": "rf-stack-update",
+    "min_version": "0.1.2",
+    "package_binary": "/usr/bin/rf-stack-update",
+    "package_unit_dir": "/usr/lib/systemd/user",
+    "service_unit": "rf-stack-update.service",
+    "timer_unit": "rf-stack-update.timer",
+    "legacy_files": [
+      ".local/bin/rf-stack-update",
+      ".config/systemd/user/rf-stack-update.service",
+      ".config/systemd/user/rf-stack-update.timer"
+    ],
+    "legacy_timer_want": ".config/systemd/user/timers.target.wants/rf-stack-update.timer"
+  }
+}
