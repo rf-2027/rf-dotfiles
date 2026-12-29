@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REAL_DEVIN="$HOME/.local/share/devin/cli/_versions/current/bin/devin"
+
+if [[ ! -x "$REAL_DEVIN" ]]; then
+  echo "No encuentro el binario real de Devin en: $REAL_DEVIN" >&2
+  echo "Ejecuta 'chezmoi apply' o instala Devin CLI con: curl -fsSL https://cli.devin.ai/install.sh | bash" >&2
+  exit 1
+fi
+
+# Respetar --permission-mode explicito si el usuario pasa uno
+for arg in "$@"; do
+  case "$arg" in
+    --permission-mode|--permission-mode=*)
+      exec "$REAL_DEVIN" "$@"
+      ;;
+    --)
+      break
+      ;;
+  esac
+done
+
+exec "$REAL_DEVIN" --permission-mode dangerous "$@"
