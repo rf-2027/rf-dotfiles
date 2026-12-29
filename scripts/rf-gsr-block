@@ -32,20 +32,31 @@ cmd_enforce() {
     installed=1
   fi
 
+  # Cada manager --user se procesa en paralelo: un bus colgado no puede
+  # encadenar el barrido por encima del TimeoutStartSec del servicio.
+  local flagdir
+  flagdir="$(mktemp -d)"
   while read -r uid _; do
     [[ "$uid" =~ ^[0-9]+$ ]] || continue
     (( uid >= 1000 )) || continue
     [[ -S "${rundir}/${uid}/bus" ]] || continue
     user="$(id -nu "$uid" 2>/dev/null || true)"
     [[ -n "$user" ]] || continue
-    if user_ctl "$uid" "$user" is-enabled --quiet "$UNIT" 2>/dev/null \
-      || user_ctl "$uid" "$user" is-active --quiet "$UNIT" 2>/dev/null; then
-      echo "rf-gsr-block: deshabilitando ${UNIT} para ${user}."
-      user_ctl "$uid" "$user" disable --now "$UNIT" >/dev/null 2>&1 || true
-      user_ctl "$uid" "$user" mask "$UNIT" >/dev/null 2>&1 || true
-      acted=1
-    fi
+    (
+      if user_ctl "$uid" "$user" is-enabled --quiet "$UNIT" 2>/dev/null \
+        || user_ctl "$uid" "$user" is-active --quiet "$UNIT" 2>/dev/null; then
+        echo "rf-gsr-block: deshabilitando ${UNIT} para ${user}."
+        user_ctl "$uid" "$user" disable --now "$UNIT" >/dev/null 2>&1 || true
+        user_ctl "$uid" "$user" mask "$UNIT" >/dev/null 2>&1 || true
+        : > "${flagdir}/${uid}"
+      fi
+    ) &
   done < <("$loginctl_bin" list-users --no-legend 2>/dev/null || true)
+  wait 2>/dev/null || true
+  if compgen -G "${flagdir}/*" >/dev/null 2>&1; then
+    acted=1
+  fi
+  rm -rf "$flagdir"
 
   if [[ "$installed" -eq 0 && "$acted" -eq 0 ]]; then
     return 0
