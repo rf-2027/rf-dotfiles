@@ -24,8 +24,8 @@ if command -v shellcheck >/dev/null 2>&1; then
 fi
 check "rf-stack-update sin rutas /home/<user>" \
   [ -z "$(grep -F '/home/' "$STACK" 2>/dev/null || true)" ]
-check "cabecera documenta pine, mira, takt, imbue-studio e infinitary" \
-  grep -Fq 'pine, mira, takt, imbue-studio, infinitary   haku-subq-setup/bin/update-*.sh' "$STACK"
+check "cabecera documenta pine, mira, imbue-studio e infinitary" \
+  grep -Fq 'pine, mira, imbue-studio, infinitary   haku-subq-setup/bin/update-*.sh' "$STACK"
 check "--help cubre atomic y haku-keys" \
   grep -Fq "sed -n '2,16p'" "$STACK"
 check "no instala grok-cli por pacman" \
@@ -77,7 +77,7 @@ check "atomic se omite sin keys" grep -Fq 'sin updater sin keys; usar make atomi
 check "servicio conserva /usr/bin en PATH" \
   grep -Eq '^Environment=PATH=.*:/usr/bin:/bin$' "$SERVICE"
 check "AGENTS.md documenta el stack haku-subq-setup" \
-  grep -Fq '`pine`, `mira`, `takt`, `imbue-studio`, `infinitary`' "$AGENTS_DOC"
+  grep -Fq '`pine`, `mira`, `imbue-studio`, `infinitary`' "$AGENTS_DOC"
 
 source "$STACK"
 
@@ -175,64 +175,6 @@ STUB
   check "$label fail: enlace intacto" \
     [ "$(readlink "$dir/${app}.AppImage")" = "${app}-0.98.0-x86_64.AppImage" ]
 done
-
-# --- takt (takt --version) ---------------------------------------------------
-printf '%s\n' '#!/usr/bin/env bash
-echo "takt ${TAKT_VER:-}"
-' >"$MOCK_BIN/takt"
-chmod +x "$MOCK_BIN/takt"
-
-rm_updater update-takt.sh
-export TAKT_VER=1.2.0
-run_subq_to "$TMPDIR_TEST/out-skip-takt" takt update-takt.sh takt_ver
-check "takt skip: script ausente" grep -q 'update-takt.sh no encontrado' "$TMPDIR_TEST/out-skip-takt"
-
-write_updater update-takt.sh <<'STUB'
-#!/usr/bin/env bash
-printf 'TAKT_VER=1.4.0\n' > "$TAKT_VER_FILE"
-STUB
-export TAKT_VER_FILE="$TMPDIR_TEST/takt.ver"
-printf 'TAKT_VER=1.2.0\n' > "$TAKT_VER_FILE"
-# takt lee TAKT_VER del entorno; el updater escribe un archivo que el stub recarga.
-cat >"$MOCK_BIN/takt" <<'STUB'
-#!/usr/bin/env bash
-# shellcheck disable=SC1090
-if [[ -n "${TAKT_VER_FILE:-}" && -f "$TAKT_VER_FILE" ]]; then
-  # shellcheck disable=SC1090
-  source "$TAKT_VER_FILE"
-fi
-echo "takt ${TAKT_VER:-0}"
-STUB
-chmod +x "$MOCK_BIN/takt"
-printf 'TAKT_VER=1.2.0\n' > "$TAKT_VER_FILE"
-run_subq_to "$TMPDIR_TEST/out-up-takt" takt update-takt.sh takt_ver
-check "takt update: 1.2.0 → 1.4.0" \
-  grep -qE 'takt[[:space:]]+1\.2\.0 → 1\.4\.0' "$TMPDIR_TEST/out-up-takt"
-
-write_updater update-takt.sh <<'STUB'
-#!/usr/bin/env bash
-exit 0
-STUB
-printf 'TAKT_VER=1.4.0\n' > "$TAKT_VER_FILE"
-run_subq_to "$TMPDIR_TEST/out-same-takt" takt update-takt.sh takt_ver
-check "takt same: 1.4.0" grep -qE 'takt[[:space:]]+1\.4\.0$' "$TMPDIR_TEST/out-same-takt"
-
-write_updater update-takt.sh <<'STUB'
-#!/usr/bin/env bash
-exit 3
-STUB
-run_subq_to "$TMPDIR_TEST/out-fail-takt" takt update-takt.sh takt_ver
-check "takt fail: note_fail" grep -q 'FALLÓ: update-takt.sh salió distinto de 0' "$TMPDIR_TEST/out-fail-takt"
-
-# takt sin versión: el script informa "actualizado"
-rm -f "$MOCK_BIN/takt"
-write_updater update-takt.sh <<'STUB'
-#!/usr/bin/env bash
-echo "takt actualizado"
-STUB
-run_subq_to "$TMPDIR_TEST/out-takt-empty" takt update-takt.sh takt_ver
-check "takt sin versión: note_update actualizado" \
-  grep -qE 'takt[[:space:]]+ausente → actualizado' "$TMPDIR_TEST/out-takt-empty"
 
 # --- imbue-studio (AppImage) -------------------------------------------------
 IMBUE_DIR="$TMPDIR_TEST/appimages/imbue-studio"
