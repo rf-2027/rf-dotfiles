@@ -1,0 +1,222 @@
+#!/usr/bin/env bash
+# rf-perf-mode — Modo Rendimiento para Clavis/niri.
+#
+# Apaga blur, transparencias y TODAS las animaciones del compositor
+# (animations { off }) y baja el perfil de energía a power-saver, para liberar
+# CPU/GPU en trabajo intensivo o cuando la máquina se calienta.
+#
+#   rf-perf-mode on|off|toggle|status
+#   rf-perf-mode auto          # lo corre rf-perf-guard.timer cada 60 s
+#   rf-perf-mode guard on|off  # habilita/deshabilita la guardia térmica
+#
+# Umbrales: enciende a RF_PERF_TEMP_ON (90 °C) y apaga a RF_PERF_TEMP_OFF
+# (75 °C) solo si el modo lo encendió la guardia (on-auto); un `on` manual
+# queda hasta que el usuario lo apague.
+set -euo pipefail
+
+CONFIG_DIR="${RF_PERF_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/niri}"
+STATE_DIR="${RF_PERF_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/rf-perf-mode}"
+STATE_FILE="$STATE_DIR/state"
+ORIG_DIR="$STATE_DIR/orig"
+PROFILE_FILE="$STATE_DIR/power-profile"
+THERMAL_ROOT="${RF_PERF_THERMAL_ROOT:-/sys/class/thermal}"
+TEMP_ON="${RF_PERF_TEMP_ON:-90}"
+TEMP_OFF="${RF_PERF_TEMP_OFF:-75}"
+
+NIRI_BIN="${RF_PERF_NIRI:-niri}"
+PPCTL_BIN="${RF_PERF_PPCTL:-powerprofilesctl}"
+SYSTEMCTL_BIN="${RF_PERF_SYSTEMCTL:-systemctl}"
+NOTIFY_BIN="${RF_PERF_NOTIFY:-notify-send}"
+
+ANIM_OFF='// rf-perf-mode: compositor animations off
+animations {
+    off
+}
+'
+
+BLUR_OFF='// rf-perf-mode: terminal backdrop blur off
+'
+
+state() {
+  cat "$STATE_FILE" 2>/dev/null || echo "off"
+}
+
+set_state() {
+  mkdir -p "$STATE_DIR"
+  printf '%s\n' "$1" > "$STATE_FILE"
+}
+
+notify() {
+  command -v "$NOTIFY_BIN" >/dev/null 2>&1 || return 0
+  "$NOTIFY_BIN" \
+    -a "Modo Rendimiento" \
+    -i "preferences-system-performance" \
+    -t 2000 \
+    -h boolean:transient:true \
+    -h string:x-canonical-private-synchronous:rf-perf-mode \
+    "$1" "$2" >/dev/null 2>&1 || true
+}
+
+# backup_if_changed <dst> <orig>: guarda el original si aún no está respaldado.
+backup_if_changed() {
+  local dst="$1" orig="$2"
+  if [[ -f "$dst" ]] && ! cmp -s "$dst" "$orig"; then
+    cp "$dst" "$orig"
+  fi
+}
+
+# write_perf <rel-path> <content>: guarda el original si difiere y escribe.
+write_perf() {
+  local rel="$1" content="$2"
+  local dst="$CONFIG_DIR/$rel" orig="$ORIG_DIR/$rel"
+  mkdir -p "$(dirname "$dst")" "$(dirname "$orig")"
+  if [[ "$(cat "$dst" 2>/dev/null || true)" != "$content" ]]; then
+    backup_if_changed "$dst" "$orig"
+    printf '%s' "$content" > "$dst"
+  fi
+}
+
+# write_perf_copy <rel-path> <src-file>: igual pero copia byte a byte.
+write_perf_copy() {
+  local rel="$1" src="$2"
+  local dst="$CONFIG_DIR/$rel" orig="$ORIG_DIR/$rel"
+  mkdir -p "$(dirname "$dst")" "$(dirname "$orig")"
+  if ! cmp -s "$dst" "$src"; then
+    backup_if_changed "$dst" "$orig"
+    cp "$src" "$dst"
+  fi
+}
+
+restore_file() {
+  local rel="$1"
+  local dst="$CONFIG_DIR/$rel" orig="$ORIG_DIR/$rel"
+  if [[ -f "$orig" ]]; then
+    cp "$orig" "$dst"
+  fi
+}
+
+apply_perf_kdl() {
+  # Blur/transparencia: reusa el perfil opaque ya versionado.
+  local opaque="$CONFIG_DIR/clavis/effects_opaque.kdl"
+  if [[ -f "$opaque" ]]; then
+    write_perf_copy "clavis/effects.kdl" "$opaque"
+  fi
+  write_perf "terminals-blur.kdl" "$BLUR_OFF"
+  write_perf "animations.kdl" "$ANIM_OFF"
+  write_perf "statindet-animations.kdl" "$ANIM_OFF"
+  write_perf "clavis/minimize-animation.kdl" "$ANIM_OFF"
+}
+
+restore_kdl() {
+  local rel
+  for rel in \
+    clavis/effects.kdl \
+    terminals-blur.kdl \
+    animations.kdl \
+    statindet-animations.kdl \
+    clavis/minimize-animation.kdl
+  do
+    restore_file "$rel"
+  done
+}
+
+reload_niri() {
+  command -v "$NIRI_BIN" >/dev/null 2>&1 || return 0
+  "$NIRI_BIN" msg action load-config-file >/dev/null 2>&1 || true
+}
+
+set_power_saver() {
+  command -v "$PPCTL_BIN" >/dev/null 2>&1 || return 0
+  if [[ ! -f "$PROFILE_FILE" ]]; then
+    "$PPCTL_BIN" get > "$PROFILE_FILE" 2>/dev/null || true
+  fi
+  "$PPCTL_BIN" set power-saver >/dev/null 2>&1 || true
+}
+
+restore_power() {
+  command -v "$PPCTL_BIN" >/dev/null 2>&1 || return 0
+  local profile="performance"
+  [[ -f "$PROFILE_FILE" ]] && profile="$(cat "$PROFILE_FILE")"
+  [[ -n "$profile" ]] || profile="performance"
+  "$PPCTL_BIN" set "$profile" >/dev/null 2>&1 || true
+}
+
+max_temp() {
+  local t max=0 z
+  for z in "$THERMAL_ROOT"/thermal_zone*/temp; do
+    [[ -r "$z" ]] || continue
+    t="$(cat "$z" 2>/dev/null || echo 0)"
+    [[ "$t" =~ ^[0-9]+$ ]] || continue
+    (( t > max )) && max="$t"
+  done
+  echo $(( max / 1000 ))
+}
+
+cmd_on() {
+  local origin="${1:-manual}"
+  apply_perf_kdl
+  set_power_saver
+  reload_niri
+  set_state "on-$origin"
+}
+
+cmd_off() {
+  restore_kdl
+  restore_power
+  reload_niri
+  set_state "off"
+}
+
+cmd_auto() {
+  local t s
+  t="$(max_temp)"
+  s="$(state)"
+  if (( t >= TEMP_ON )); then
+    if [[ "$s" == off ]]; then
+      cmd_on auto
+      notify "Modo Rendimiento" "Activado automáticamente (${t} °C ≥ ${TEMP_ON} °C)"
+    elif [[ "$s" == on-* ]]; then
+      # Auto-cura: si un apply revirtió los kdl, se reaplican.
+      apply_perf_kdl
+      set_power_saver
+      reload_niri
+    fi
+  elif (( t <= TEMP_OFF )) && [[ "$s" == on-auto ]]; then
+    cmd_off
+    notify "Modo Rendimiento" "Desactivado: ${t} °C ≤ ${TEMP_OFF} °C"
+  fi
+}
+
+cmd_guard() {
+  case "${1:-}" in
+    on)  "$SYSTEMCTL_BIN" --user enable --now rf-perf-guard.timer ;;
+    off) "$SYSTEMCTL_BIN" --user disable --now rf-perf-guard.timer ;;
+    *) echo "uso: rf-perf-mode guard on|off" >&2; exit 2 ;;
+  esac
+}
+
+cmd_status() {
+  printf 'estado: %s\n' "$(state)"
+  printf 'temperatura: %s °C (on ≥ %s, off ≤ %s)\n' "$(max_temp)" "$TEMP_ON" "$TEMP_OFF"
+  if command -v "$PPCTL_BIN" >/dev/null 2>&1; then
+    printf 'perfil de energía: %s\n' "$("$PPCTL_BIN" get 2>/dev/null || echo '?')"
+  fi
+}
+
+case "${1:-status}" in
+  on)      cmd_on manual; notify "Modo Rendimiento" "Activado: animaciones, blur y transparencias off" ;;
+  off)     cmd_off; notify "Modo Rendimiento" "Desactivado: efectos restaurados" ;;
+  toggle)
+    if [[ "$(state)" == on-* ]]; then
+      cmd_off
+      notify "Modo Rendimiento" "Desactivado: efectos restaurados"
+    else
+      cmd_on manual
+      notify "Modo Rendimiento" "Activado: animaciones, blur y transparencias off"
+    fi
+    ;;
+  status)  cmd_status ;;
+  auto)    cmd_auto ;;
+  guard)   cmd_guard "${2:-}" ;;
+  *) echo "uso: rf-perf-mode on|off|toggle|status|auto|guard on|off" >&2; exit 2 ;;
+esac

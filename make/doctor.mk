@@ -73,6 +73,12 @@ endif
 			else \
 				printf "$(YELLOW)  ⚠ bloqueo gsr:$(NC) rf-gsr-block.timer no habilitado ($$GSR_TIMER)\n"; \
 			fi; \
+			PERF_TIMER=$$(systemctl --user is-enabled rf-perf-guard.timer 2>/dev/null || true); \
+			if [ "$$PERF_TIMER" = "enabled" ]; then \
+				printf "$(GREEN)  ✓ modo rendimiento:$(NC) guardia térmica habilitada\n"; \
+			else \
+				printf "$(YELLOW)  ⚠ modo rendimiento:$(NC) rf-perf-guard.timer no habilitado ($$PERF_TIMER)\n"; \
+			fi; \
 		fi; \
 		if [ "$$ERRORS" -ne 0 ]; then \
 			exit 1; \

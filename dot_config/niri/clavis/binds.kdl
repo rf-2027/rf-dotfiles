@@ -15,6 +15,9 @@ binds {
     Mod+Alt+B hotkey-overlay-title="Toggle Transparency" repeat=false {
         spawn-sh "clavis-toggle-transparency.sh";
     };
+    Mod+Alt+P hotkey-overlay-title="Modo Rendimiento" repeat=false {
+        spawn-sh "rf-perf-mode toggle";
+    };
     Mod+Slash hotkey-overlay-title="Shortcut Map" repeat=false {
         spawn "qs" "-c" "clavis" "ipc" "call" "shortcut-map" "toggle";
     };

@@ -63,6 +63,7 @@ backups/**
 .local/bin/clavis-mpvpaper.sh
 .local/bin/niri-dotfiles-postinstall
 .local/bin/optimize-wallpaper
+.local/bin/rf-perf-mode
 .local/bin/rf-torrential-webapp
 .local/share/applications/**
 .local/share/clavis/**
@@ -217,6 +218,9 @@ t3code-telemetry.sh
 # systemd: solo arrancar Clavis; fuera updaters, máscaras y servicios de apps
 .config/systemd/user/brief.service
 .config/systemd/user/brief.timer
+.config/systemd/user/rf-perf-guard.service
+.config/systemd/user/rf-perf-guard.timer
+.config/systemd/user/timers.target.wants/rf-perf-guard.timer
 .config/systemd/user/clavis-shell.service.wants/**
 .config/systemd/user/dropbox.service.d/**
 .config/systemd/user/dunst.service
@@ -288,6 +292,10 @@ seed-vscode-config.sh
 {{ if or (eq .chezmoi.username "guest") (eq .chezmoi.username "sandbox") }}
 .config/systemd/user/clavis-shell.service.wants/dropbox.service
 .config/systemd/user/dropbox.service.d/**
+.config/systemd/user/rf-perf-guard.service
+.config/systemd/user/rf-perf-guard.timer
+.config/systemd/user/timers.target.wants/rf-perf-guard.timer
+.local/bin/rf-perf-mode
 00-install-grok-unified.sh
 00-xdg-trash.sh
 .grok/statusline.sh

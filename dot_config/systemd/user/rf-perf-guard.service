@@ -1,0 +1,6 @@
+[Unit]
+Description=Guardia térmica: activa rf-perf-mode si el CPU supera el umbral
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/rf-perf-mode auto

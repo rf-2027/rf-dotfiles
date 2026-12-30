@@ -1,0 +1,11 @@
+[Unit]
+Description=Revisar la temperatura cada 60 s para rf-perf-mode
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=60s
+Persistent=false
+Unit=rf-perf-guard.service
+
+[Install]
+WantedBy=timers.target

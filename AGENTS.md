@@ -222,6 +222,19 @@ Al modificar `.chezmoidata/packages.json`, Chezmoi detecta el cambio de hash en 
 
 ---
 
+## Modo Rendimiento (`rf-perf-mode`, perfil Clavis)
+
+- **Política:** un switch que apaga blur, transparencias y **todas** las animaciones del compositor (`animations { off }`) y baja el perfil de energía a `power-saver`, para liberar CPU/GPU en trabajo intensivo o bajo estrés térmico.
+- **Toggle:** `rf-perf-mode toggle` (`~/.local/bin/rf-perf-mode`), keybind `Mod+Alt+P` en `dot_config/niri/clavis/binds.kdl`. `on`/`off`/`status` también por CLI.
+- **Mecanismo:** reescribe en caliente los `.kdl` incluidos por `config.kdl` (`clavis/effects.kdl` ← `effects_opaque.kdl`, `terminals-blur.kdl`, `animations.kdl`, `statindet-animations.kdl`, `clavis/minimize-animation.kdl` ← `animations { off }`), guardando los originales en `~/.local/state/rf-perf-mode/orig/` y restaurándolos al salir. Recarga con `niri msg action load-config-file`. El perfil PPD previo se guarda y se restaura. Drift tolerado: un `chezmoi apply` revierte los `.kdl` y la guardia los re-aplica si la temperatura sigue alta (auto-cura).
+- **Estado:** `~/.local/state/rf-perf-mode/state` = `off | on-manual | on-auto`. El archivo es además el espejo que lee el fork de Clavis (`Services/PerfMode.qml`) para apagar las animaciones de la shell.
+- **Guardia térmica:** `rf-perf-guard.timer` + `.service` (unidades `--user` en `dot_config/systemd/user/`, habilitadas por `timers.target.wants`) corren `rf-perf-mode auto` cada 60 s tras `OnBootSec=2min`. Lee el máximo de `/sys/class/thermal/thermal_zone*/temp`: **≥90 °C activa** (`on-auto` + notify), **≤75 °C desactiva** solo si está `on-auto` (histéresis; un `on` manual nunca se apaga solo). `rf-perf-mode guard on|off` habilita/deshabilita el timer.
+- **Sin root:** todo corre como el usuario (sysfs de lectura + `powerprofilesctl` por dbus).
+- **Doctor:** `make doctor` avisa si `rf-perf-guard.timer` no está habilitado.
+- **Prueba:** `scripts/tests/test-perf-mode.sh`.
+
+---
+
 ## 🔄 Protocolo de Modificación y Despliegue Seguro
 
 1. **Área de Trabajo y Ubicaciones:**
