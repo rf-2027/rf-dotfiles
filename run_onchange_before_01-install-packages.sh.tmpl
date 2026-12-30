@@ -95,16 +95,9 @@ if command -v archlinux-java >/dev/null 2>&1; then
   fi
 fi
 
-# Aprovisionar componentes base de Android SDK si sdkmanager está disponible
-if [[ -x /opt/android-sdk/cmdline-tools/latest/bin/sdkmanager ]]; then
-  if [[ ! -d /opt/android-sdk/platforms/android-35 || ! -d /opt/android-sdk/build-tools/35.0.0 ]]; then
-    echo "==> [chezmoi] Aprovisionando componentes base de Android SDK (API 35, Build-Tools 35.0.0, Platform-Tools)..."
-    yes | /opt/android-sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=/opt/android-sdk \
-      "platform-tools" "platforms;android-35" "build-tools;35.0.0" || true
-    $SUDO_CMD chmod -R g+rwX /opt/android-sdk 2>/dev/null || true
-    $SUDO_CMD chgrp -R wheel /opt/android-sdk 2>/dev/null || true
-  fi
-fi
+# Los componentes base de Android SDK (/opt/android-sdk) los aprovisiona
+# google-dev-setup (dúo google-dev, hook 20-google-dev en haku) respetando
+# los permisos/ACLs de shared_dir.
 
 # Garantizar que /z/wallpaper-collection esté clonado para el repositorio central de fondos
 if [[ ! -d "/z/wallpaper-collection/.git" ]]; then
