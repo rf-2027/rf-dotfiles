@@ -11,8 +11,11 @@ binds {
     Mod+Shift+W repeat=false { spawn "qs" "-c" "clavis" "ipc" "call" "keystone" "hub"; }
     Mod+Shift+T repeat=false { spawn "qs" "-c" "clavis" "ipc" "call" "keystone" "tools"; }
     Alt+Shift+L repeat=false { spawn "qs" "-c" "clavis" "ipc" "call" "lock" "open"; }
-    Mod+D { spawn "qs" "-c" "clavis" "ipc" "call" "launcher" "toggle"; }
+    Mod+D { spawn "qs" "-c" "clavis" "ipc" "call" "spotlight" "toggle"; }
+    Mod+P repeat=false { spawn "qs" "-c" "clavis" "ipc" "call" "spotlight" "openMode" "clipboard"; }
+    Mod+W repeat=false { spawn "qs" "-c" "clavis" "ipc" "call" "wallpaper" "random"; }
 
+    Mod+Return hotkey-overlay-title="Open a Terminal: kitty" { spawn "kitty"; }
     Mod+T hotkey-overlay-title="Open a Terminal: kitty" { spawn "kitty"; }
     Mod+E hotkey-overlay-title="Emoji Picker: Fuzzel" { spawn-sh "clavis-emoji-picker.sh"; }
     Mod+Shift+Slash { show-hotkey-overlay; }
