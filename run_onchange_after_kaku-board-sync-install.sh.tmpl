@@ -58,18 +58,8 @@ ensure_linger() {
     return 0
   fi
 
-  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
-    if sudo "$LOGINCTL_BIN" enable-linger "$OWNER_USER" >/dev/null 2>&1; then
-      echo "==> [chezmoi] Linger habilitado para $OWNER_USER (vía sudo)."
-      return 0
-    fi
-  fi
-
-  if [[ "${RF_APPLY_FULL:-0}" == "1" ]]; then
-    echo "==> [chezmoi] ERROR: no se pudo activar linger para $OWNER_USER (se requiere permiso o sudo)." >&2
-    return 1
-  fi
-  echo "==> [chezmoi] Aviso: no se pudo activar linger para $OWNER_USER; omitido para no bloquear chezmoi."
+  # Linger lo gestiona workstation-converge / profiles.yaml en haku (Plano 1 - sistema).
+  echo "==> [chezmoi] Aviso: linger no está activo para $OWNER_USER; omitido en hook de usuario."
   return 0
 }
 
