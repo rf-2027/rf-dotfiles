@@ -22,51 +22,7 @@ echo "==> [chezmoi] Configurando sincronización de repositorios GitHub (ravn-wt
 # Retirar el wrapper heredado si existía de versiones previas
 rm -f "$TARGET_HOME/.local/bin/rf-repos-sync"
 
-# Garantizar safe.directory para los directorios compartidos en /etc/gitconfig (multiusuario)
-ensure_safe_directory_global() {
-  local cfg="$ETC_GITCONFIG"
-  local -a needed=(
-    "/z" "/z/*"
-    "/zt" "/zt/*"
-    "/z-drive" "/z-drive/*"
-    "/z-home-repos" "/z-home-repos/*"
-  )
-  local -a missing=()
-  local dir existing
-
-  existing="$(git config --file "$cfg" --get-all safe.directory 2>/dev/null || true)"
-  for dir in "${needed[@]}"; do
-    if ! grep -Fxq "$dir" <<<"$existing"; then
-      missing+=("$dir")
-    fi
-  done
-  (( ${#missing[@]} == 0 )) && return 0
-
-  if [[ -w "$cfg" || ( ! -e "$cfg" && -w "$(dirname "$cfg")" ) ]]; then
-    for dir in "${missing[@]}"; do
-      git config --file "$cfg" --add safe.directory "$dir"
-    done
-    return 0
-  fi
-
-  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
-    for dir in "${missing[@]}"; do
-      sudo git config --file "$cfg" --add safe.directory "$dir"
-    done
-    return 0
-  fi
-
-  if [[ "${RF_APPLY_FULL:-0}" == "1" ]]; then
-    echo "==> [chezmoi] ERROR: sin sudo para agregar safe.directory (directorios compartidos) en $cfg" >&2
-    return 1
-  fi
-  echo "==> [chezmoi] Aviso: sin sudo para agregar safe.directory (directorios compartidos) en $cfg; omitido."
-  return 0
-}
-
-if command -v git >/dev/null 2>&1; then
-  ensure_safe_directory_global
-fi
+# /etc/gitconfig safe.directory es responsabilidad de haku (Plano 1 - sistema).
 
 install_unit() {
   local dest="$UNIT_DIR/$1" content="$2"

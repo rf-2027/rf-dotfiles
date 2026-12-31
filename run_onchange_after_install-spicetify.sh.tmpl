@@ -54,28 +54,10 @@ if [[ "$has_backup" == false ]] && spotify_applied; then
   exit 0
 fi
 
-CAN_SUDO=false
-SUDO_CMD=""
-if [[ $EUID -eq 0 ]]; then
-  CAN_SUDO=true
-elif sudo -n true 2>/dev/null; then
-  CAN_SUDO=true
-  SUDO_CMD="sudo"
-fi
-
+# Permisos de /opt/spotify gestionados por spicetify-permissions.hook en haku (Plano 1 - sistema).
 if [[ ! -w "$SPOTIFY_DIR" || ! -w "$SPOTIFY_DIR/Apps" ]] || [[ -n "$(find "$SPOTIFY_DIR/Apps" ! -writable -print -quit 2>/dev/null)" ]]; then
-  if [[ "$CAN_SUDO" == true ]]; then
-    echo "==> [chezmoi] Ajustando permisos de escritura en $SPOTIFY_DIR para Spicetify..."
-    $SUDO_CMD chmod a+wr "$SPOTIFY_DIR"
-    $SUDO_CMD chmod -R a+wrX "$SPOTIFY_DIR/Apps"
-  else
-    if [[ "${RF_APPLY_FULL:-0}" == 1 ]]; then
-      echo "==> [chezmoi] ERROR: apply completo (make apply*) sin sudo y $SPOTIFY_DIR no es escribible: no se puede configurar Spicetify." >&2
-      exit 1
-    fi
-    echo "==> [chezmoi] Aviso: $SPOTIFY_DIR no es escribible y no hay sudo directo; omitiendo Spicetify."
-    exit 0
-  fi
+  echo "==> [chezmoi] Aviso: $SPOTIFY_DIR no es escribible; omitiendo Spicetify."
+  exit 0
 fi
 
 if [[ ! -f "$PREFS_FILE" ]]; then

@@ -1,6 +1,0 @@
-[Unit]
-Description=Aviso persistente 5 minutos antes del apagado nocturno
-
-[Service]
-Type=oneshot
-ExecStart=/usr/local/bin/rf-night-shutdown warn-5

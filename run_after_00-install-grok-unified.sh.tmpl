@@ -34,32 +34,7 @@ fail_or_warn() {
   exit 0
 }
 
-sudo_cmd=()
-if [[ $EUID -eq 0 ]]; then
-  :
-elif sudo -n true 2>/dev/null; then
-  sudo_cmd=(sudo)
-fi
-
-# --- 1. Purge idempotente de grok-cli (omarchy /usr/bin/grok) -----------------
-if command -v pacman >/dev/null 2>&1 && pacman -Qi grok-cli >/dev/null 2>&1; then
-  if [[ $EUID -ne 0 && ${#sudo_cmd[@]} -eq 0 ]]; then
-    if [[ "${RF_APPLY_FULL:-0}" == 1 ]]; then
-      echo "==> [chezmoi] ERROR: apply completo (make apply*): grok-cli sigue instalado y no hay sudo para desinstalarlo." >&2
-      exit 1
-    fi
-    echo "==> [chezmoi] Aviso: grok-cli está instalado y no hay sudo; se continúa con el canal unificado en $LINK_DIR."
-  else
-    echo "==> [chezmoi] Desinstalando grok-cli de omarchy (no debe pisar grok)..."
-    purge_status=0
-    "${sudo_cmd[@]}" pacman -Rns --noconfirm grok-cli || purge_status=$?
-    if [[ "$purge_status" -ne 0 ]]; then
-      fail_or_warn "no se pudo desinstalar grok-cli" "$purge_status"
-    fi
-  fi
-else
-  echo "==> [chezmoi] grok-cli de omarchy no está instalado."
-fi
+# grok-cli purge es responsabilidad de haku (Plano 1 - sistema).
 
 link_is_ours() {
   local path="$1" expected="$2"
