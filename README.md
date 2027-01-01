@@ -1,20 +1,8 @@
-# rf-dotfiles
+# rf-dotfiles (Archivado)
 
-Repositorio canónico unificado de dotfiles para la estación de trabajo multiusuario (Omarchy, Niri, Clavis y Nyxuri) gestionado con **[chezmoi](https://www.chezmoi.io/)**.
+Este repositorio fue **migrado y reemplazado** por **[robert-flo/haku](https://github.com/robert-flo/haku)** y los 11 dúos Arch publicados en el repositorio firmado `[omarchy-personal]`.
 
-## Estructura por Capas
+- **Nuevo repositorio canónico:** <https://github.com/robert-flo/haku>
+- **Instantánea histórica previa a la migración:** tag [`pre-haku-migration`](https://github.com/rf-2027/rf-dotfiles/tree/pre-haku-migration) y rama [`archive/pre-haku-migration`](https://github.com/rf-2027/rf-dotfiles/tree/archive/pre-haku-migration) (`fcd4dc8a1daae2e939eddc34011ac824c2700b26`).
 
-- **Común (`dot_config/lazygit/`, git, fish, etc.)**: Compartido por todos los perfiles del sistema.
-- **Perfil Clavis (`niri*`, salvo `niri-upstream`)**: Escritorio Wayland con Niri Edge, Clavis Quickshell, temas MacTahoe y Matugen.
-- **Perfil Omarchy (`rollo`, `omarchy`, `omarchy-test`)**: Escritorio Hyprland con Omarchy 4.6 (Dock, workspace flotante, menús).
-- **Hooks idempotentes (`run_onchange_*.sh`)**: Ejecutan post-instalación y regeneración de temas automáticamente ante cambios de configuración.
-
-## Uso
-
-```bash
-# Aplicación directa
-chezmoi init --apply robert-flo/rf-dotfiles
-
-# Forzar perfil específico
-CHEZMOI_PROFILE=clavis chezmoi apply
-```
+Este repositorio se conserva en modo solo lectura únicamente como referencia histórica.
