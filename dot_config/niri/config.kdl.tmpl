@@ -1,7 +1,0 @@
-{{- if eq .chezmoi.username "niri-upstream" -}}
-{{ include ".upstream/niri/config.kdl" }}
-{{- else if eq .chezmoi.username "niri-haku" -}}
-{{ (include ".upstream/niri/config.kdl") | replace "/opt/clavis-upstream" "/opt/clavis-haku" }}
-{{- else -}}
-{{ include ".personal/niri/config.kdl" }}
-{{- end -}}

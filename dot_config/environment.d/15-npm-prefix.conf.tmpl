@@ -1,3 +1,0 @@
-{{- if and (hasPrefix "niri" .chezmoi.username) (ne .chezmoi.username "niri-upstream") -}}
-NPM_CONFIG_PREFIX={{ .chezmoi.homeDir }}/.npm-global
-{{ end -}}
