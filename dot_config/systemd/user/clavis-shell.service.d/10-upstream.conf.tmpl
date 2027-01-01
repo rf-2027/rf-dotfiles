@@ -1,5 +1,0 @@
-{{- if eq .chezmoi.username "niri-upstream" -}}
-{{ include ".upstream/systemd/10-upstream.conf" }}
-{{- else if eq .chezmoi.username "niri-haku" -}}
-{{ (include ".upstream/systemd/10-upstream.conf") | replace "/opt/clavis-upstream" "/opt/clavis-haku" }}
-{{- end -}}

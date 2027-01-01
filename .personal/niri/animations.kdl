@@ -1,9 +1,0 @@
-// Modo A: Elástica Dinámica (Predeterminado)
-animations {
-    horizontal-view-movement {
-        spring damping-ratio=0.78 stiffness=380 epsilon=0.0001
-    }
-    window-movement {
-        spring damping-ratio=0.78 stiffness=380 epsilon=0.0001
-    }
-}
