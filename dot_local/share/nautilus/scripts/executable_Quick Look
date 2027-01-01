@@ -1,4 +1,0 @@
-#!/usr/bin/env bash
-# Lanzador de Quick Look para Nautilus (clic derecho > Scripts).
-file="${NAUTILUS_SCRIPT_SELECTED_FILE_PATHS%%$'\n'*}"
-[[ -n "$file" ]] && exec "$HOME/.local/bin/quicklook.sh" "$file"

@@ -1,3 +1,0 @@
-#!/usr/bin/env bash
-# l — pull the current branch. Usage: l | git l | make l.
-exec "$(dirname "$0")/.git-workflow" l "$@"
