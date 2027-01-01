@@ -1,3 +1,0 @@
-#!/usr/bin/env bash
-# p — push the current branch. Usage: p | git p | make p.
-exec "$(dirname "$0")/.git-workflow" p "$@"

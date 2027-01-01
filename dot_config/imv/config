@@ -1,6 +1,0 @@
-# Configuration for imv (see `man 5 imv`)
-
-[binds]
-# Add custom keybindings here, e.g.:
-# <Ctrl+p> = exec lp "$imv_current_file"
-<Ctrl+x> = exec rm -f -- "$imv_current_file"; close
